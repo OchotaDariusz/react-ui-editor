@@ -4,10 +4,14 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  Lock,
   MessageSquare,
+  MoreHorizontal,
+  Unlock,
 } from 'lucide-react';
 import type { NodesMap } from '../types/editor';
 import { isNodeHiddenInTree } from '../utils/editorLogic';
+import { isNodeLockedInTree } from '../utils/alignAndLock';
 import { getNodeComments } from '../utils/nodeComments';
 
 interface LayerTreeItemProps {
@@ -20,6 +24,11 @@ interface LayerTreeItemProps {
   matchingSearchIds?: ReadonlySet<string>;
   onSelect: (id: string, additive?: boolean) => void;
   onToggleVisibility: (id: string) => void;
+  onToggleLock: (id: string) => void;
+  onOpenContextMenu?: (
+    nodeId: string,
+    coords: { x: number; y: number }
+  ) => void;
 }
 
 export const LayerTreeItem = memo(function LayerTreeItem({
@@ -32,6 +41,8 @@ export const LayerTreeItem = memo(function LayerTreeItem({
   matchingSearchIds,
   onSelect,
   onToggleVisibility,
+  onToggleLock,
+  onOpenContextMenu,
 }: LayerTreeItemProps) {
   const [expanded, setExpanded] = useState(true);
   const rowRef = useRef<HTMLDivElement | null>(null);
@@ -46,6 +57,9 @@ export const LayerTreeItem = memo(function LayerTreeItem({
   const isSelfHidden = Boolean(node.hidden);
   const isEffectivelyHidden = !isRoot && isNodeHiddenInTree(nodes, id);
   const isInheritedHidden = isEffectivelyHidden && !isSelfHidden;
+  const isSelfLocked = Boolean(node.locked);
+  const isEffectivelyLocked = !isRoot && isNodeLockedInTree(nodes, id);
+  const isInheritedLocked = isEffectivelyLocked && !isSelfLocked;
   const comments = getNodeComments(node);
   const latestComment = comments[comments.length - 1];
   const label = node.name.trim() || node.type;
@@ -64,16 +78,25 @@ export const LayerTreeItem = memo(function LayerTreeItem({
     }
   }, [isHighlighted]);
 
+  const handleRowContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isRoot || !onOpenContextMenu) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onOpenContextMenu(id, { x: e.clientX, y: e.clientY });
+  };
+
   return (
     <div>
       <div
         ref={rowRef}
         data-testid={`layer-item-${id}`}
         data-layer-hidden={isEffectivelyHidden ? 'true' : undefined}
+        data-layer-locked={isEffectivelyLocked ? 'true' : undefined}
         data-layer-highlighted={isHighlighted ? 'true' : undefined}
         data-layer-search-match={isSearchMatch ? 'true' : undefined}
+        onContextMenu={handleRowContextMenu}
         style={{ paddingLeft: `${depth * 14 + 6}px` }}
-        className={`flex items-center gap-1 py-1 pr-1.5 rounded-md text-xs transition-colors ${
+        className={`group/layer flex items-center gap-1 py-1 pr-1.5 rounded-md text-xs transition-colors ${
           isHighlighted
             ? 'bg-amber-50 text-amber-900 font-semibold ring-1 ring-amber-400'
             : isSelected
@@ -103,9 +126,21 @@ export const LayerTreeItem = memo(function LayerTreeItem({
 
         <button
           type="button"
-          onClick={(e) => onSelect(id, e.shiftKey || e.ctrlKey || e.metaKey)}
+          title={
+            isEffectivelyLocked
+              ? 'Element zablokowany — kliknij kłódkę, aby odblokować'
+              : undefined
+          }
+          onClick={(e) => {
+            if (isEffectivelyLocked) return;
+            onSelect(id, e.shiftKey || e.ctrlKey || e.metaKey);
+          }}
           className={`flex-1 min-w-0 flex items-center justify-between gap-1.5 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded ${
-            isEffectivelyHidden ? 'opacity-50' : ''
+            isEffectivelyHidden
+              ? 'opacity-50'
+              : isEffectivelyLocked
+                ? 'opacity-65 cursor-not-allowed'
+                : ''
           }`}
         >
           <span className={`truncate ${isEffectivelyHidden ? 'line-through' : ''}`}>
@@ -130,36 +165,89 @@ export const LayerTreeItem = memo(function LayerTreeItem({
         </button>
 
         {!isRoot && (
-          <button
-            type="button"
-            data-testid={`layer-visibility-toggle-${id}`}
-            aria-label={isSelfHidden ? `Pokaż ${label}` : `Ukryj ${label}`}
-            aria-pressed={isSelfHidden}
-            title={
-              isSelfHidden
-                ? 'Pokaż element na płótnie'
-                : isInheritedHidden
-                  ? 'Ukryto przez element nadrzędny'
-                  : 'Ukryj element na płótnie'
-            }
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleVisibility(id);
-            }}
-            className={`p-1 rounded shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-              isSelfHidden
-                ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
-                : isInheritedHidden
-                  ? 'text-slate-400 opacity-60 hover:opacity-100 hover:bg-slate-200'
-                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            {isEffectivelyHidden ? (
-              <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-            ) : (
-              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+          <div className="flex items-center gap-0.5 shrink-0">
+            {onOpenContextMenu && (
+              <button
+                type="button"
+                data-testid={`layer-menu-trigger-${id}`}
+                aria-label={`Menu akcji dla ${label}`}
+                title="Menu kontekstowe warstwy (PPM)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  onOpenContextMenu(id, {
+                    x: rect.right,
+                    y: rect.bottom + 4,
+                  });
+                }}
+                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200 opacity-70 group-hover/layer:opacity-100 focus:opacity-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              data-testid={`layer-lock-toggle-${id}`}
+              aria-label={
+                isSelfLocked ? `Odblokuj ${label}` : `Zablokuj ${label}`
+              }
+              aria-pressed={isSelfLocked}
+              title={
+                isSelfLocked
+                  ? 'Odblokuj element na płótnie'
+                  : isInheritedLocked
+                    ? 'Zablokowano przez element nadrzędny'
+                    : 'Zablokuj element przed edycją i przeciąganiem'
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleLock(id);
+              }}
+              className={`p-1 rounded shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                isSelfLocked
+                  ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
+                  : isInheritedLocked
+                    ? 'text-amber-500/70 opacity-75 hover:opacity-100 hover:bg-slate-200'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {isEffectivelyLocked ? (
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              data-testid={`layer-visibility-toggle-${id}`}
+              aria-label={isSelfHidden ? `Pokaż ${label}` : `Ukryj ${label}`}
+              aria-pressed={isSelfHidden}
+              title={
+                isSelfHidden
+                  ? 'Pokaż element na płótnie'
+                  : isInheritedHidden
+                    ? 'Ukryto przez element nadrzędny'
+                    : 'Ukryj element na płótnie'
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleVisibility(id);
+              }}
+              className={`p-1 rounded shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                isSelfHidden
+                  ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
+                  : isInheritedHidden
+                    ? 'text-slate-400 opacity-60 hover:opacity-100 hover:bg-slate-200'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {isEffectivelyHidden ? (
+                <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
         )}
       </div>
 
@@ -177,6 +265,8 @@ export const LayerTreeItem = memo(function LayerTreeItem({
               matchingSearchIds={matchingSearchIds}
               onSelect={onSelect}
               onToggleVisibility={onToggleVisibility}
+              onToggleLock={onToggleLock}
+              onOpenContextMenu={onOpenContextMenu}
             />
           ))}
         </div>

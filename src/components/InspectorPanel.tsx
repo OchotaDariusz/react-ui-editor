@@ -1,19 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlignCenter,
-  AlignCenterHorizontal,
-  AlignCenterVertical,
-  AlignEndHorizontal,
-  AlignEndVertical,
   AlignJustify,
   AlignLeft,
   AlignRight,
-  AlignStartHorizontal,
-  AlignStartVertical,
   Bookmark,
   Check,
   Code2,
-  Crosshair,
   Download,
   Files,
   Keyboard,
@@ -47,9 +40,11 @@ import {
   THEME_PRESETS,
 } from '../constants/editorDefaults';
 import { ICON_LIBRARY } from '../constants/lucideIcons';
+import { AlignSection } from './AlignSection';
 import { CustomStylesPanel } from './CustomStylesPanel';
 import { DesignLintPanel } from './DesignLintPanel';
 import { DevToolsPanel } from './DevToolsPanel';
+import { ElementMetadataSection } from './ElementMetadataSection';
 import { GridLayoutPanel } from './GridLayoutPanel';
 import { KeyboardShortcutsPanel } from './KeyboardShortcutsPanel';
 import { SeoPreview } from './SeoPreview';
@@ -70,11 +65,8 @@ import {
   TRANSITION_EASING_CLASSES,
   TRANSITION_PROPERTY_CLASSES,
   applySmartLayoutClasses,
-  centerNodeInParent,
-  clearNodeAlignment,
   detectMatchingThemePresetId,
   getComponentVariants,
-  getNodeAlignmentState,
   getSharedGroupTokenAcrossNodes,
   getSharedSpacingValueAcrossNodes,
   getSharedTextColorAcrossNodes,
@@ -84,8 +76,6 @@ import {
   normalizeCssVarName,
   parseImportedTheme,
   serializeThemeVariablesToJson,
-  setNodeHorizontalAlignment,
-  setNodeVerticalAlignment,
   setTailwindBgColor,
   setTailwindFlexDirection,
   setTailwindFontSize,
@@ -100,6 +90,11 @@ import {
   type GeneratedThemePalette,
 } from '../utils/themePalette';
 import { getNodeComments } from '../utils/nodeComments';
+import {
+  ANIMATION_PRESETS,
+  applyAnimationPresetToClassName,
+  detectActiveAnimationPresetId,
+} from '../utils/elementMetadata';
 
 interface InspectorPanelProps {
   selectedId: string;
@@ -152,6 +147,8 @@ interface InspectorPanelProps {
     nodeId: string,
     updater: (curr: MaterialNodeMeta) => MaterialNodeMeta
   ) => void;
+  onSetNodeHtmlAttr: (nodeId: string, attrName: string, attrValue: string) => void;
+  onRemoveNodeHtmlAttr: (nodeId: string, attrName: string) => void;
   onInsertBlueprint: (blueprint: NodeBlueprint, label: string) => void;
 }
 
@@ -311,46 +308,13 @@ const HOVER_TRANSFORM_OPTIONS = [
 
 const KEYFRAME_ANIMATION_OPTIONS = [
   { cls: 'animate-none', label: 'Brak animacji (animate-none)' },
+  { cls: 'animate-fade-in', label: 'Fade In (animate-fade-in)' },
+  { cls: 'animate-slide-up', label: 'Slide Up (animate-slide-up)' },
+  { cls: 'animate-scale-in', label: 'Scale In (animate-scale-in)' },
   { cls: 'animate-pulse', label: 'Pulsowanie (animate-pulse)' },
   { cls: 'animate-bounce', label: 'Odbijanie (animate-bounce)' },
   { cls: 'animate-ping', label: 'Impuls (animate-ping)' },
   { cls: 'animate-spin', label: 'Obrót (animate-spin)' },
-] as const;
-
-const HORIZONTAL_ALIGNMENT_ACTIONS = [
-  {
-    align: 'left',
-    label: 'Przypnij do lewej',
-    icon: AlignStartVertical,
-  },
-  {
-    align: 'center',
-    label: 'Wyśrodkuj poziomo',
-    icon: AlignCenterVertical,
-  },
-  {
-    align: 'right',
-    label: 'Przypnij do prawej',
-    icon: AlignEndVertical,
-  },
-] as const;
-
-const VERTICAL_ALIGNMENT_ACTIONS = [
-  {
-    align: 'top',
-    label: 'Przypnij do góry',
-    icon: AlignStartHorizontal,
-  },
-  {
-    align: 'middle',
-    label: 'Wyśrodkuj pionowo',
-    icon: AlignCenterHorizontal,
-  },
-  {
-    align: 'bottom',
-    label: 'Przypnij do dołu',
-    icon: AlignEndHorizontal,
-  },
 ] as const;
 
 export function InspectorPanel({
@@ -399,6 +363,8 @@ export function InspectorPanel({
   onChangeSharedThemeCss,
   onUpdateNodeCustomCss,
   onUpdateNodeMaterialMeta,
+  onSetNodeHtmlAttr,
+  onRemoveNodeHtmlAttr,
   onInsertBlueprint,
 }: InspectorPanelProps) {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>(
@@ -653,24 +619,24 @@ export function InspectorPanel({
     ALIGN_ITEMS_CLASSES
   );
 
-  const parentNode =
-    selectedNode?.parentId ? nodes[selectedNode.parentId] : undefined;
-  const parentClassName = parentNode?.props.className || '';
-  const alignmentState = getNodeAlignmentState(classNameValue, parentClassName);
-  const canAlignToParent = Boolean(
-    !isMultiSelect && selectedNode && selectedId !== 'root' && parentNode
-  );
-  const hasAnyAlignment = Boolean(
-    alignmentState.horizontal || alignmentState.vertical
-  );
-
   const activeTransitionProp = readGroupToken(TRANSITION_PROPERTY_CLASSES);
   const activeTransitionDuration = readGroupToken(TRANSITION_DURATION_CLASSES);
   const activeTransitionEasing = readGroupToken(TRANSITION_EASING_CLASSES);
   const activeHoverTransform = readGroupToken(HOVER_TRANSFORM_CLASSES);
   const activeKeyframeAnimation = readGroupToken(KEYFRAME_ANIMATION_CLASSES);
+  const activeAnimationPresetId = !isMultiSelect
+    ? detectActiveAnimationPresetId(classNameValue)
+    : (() => {
+        const ids = activeIds.map((nodeId) =>
+          detectActiveAnimationPresetId(nodes[nodeId]?.props.className || '')
+        );
+        return ids.length > 0 && ids[0] && ids.every((presetId) => presetId === ids[0])
+          ? ids[0]
+          : null;
+      })();
   const hasAnyAnimation = Boolean(
-    activeTransitionProp ||
+    activeAnimationPresetId ||
+      activeTransitionProp ||
       activeTransitionDuration ||
       activeTransitionEasing ||
       activeHoverTransform ||
@@ -876,7 +842,7 @@ export function InspectorPanel({
                 ))}
               </div>
               <p className="text-[11px] text-violet-700/90 leading-snug">
-                Zmiany w sekcjach Layout, Typography, Effects, Animations i Theme aktualizują wszystkie zaznaczone elementy.
+                Zmiany w sekcjach Align, Layout, Typography, Effects, Animations i Theme aktualizują wszystkie zaznaczone elementy.
               </p>
             </section>
           )}
@@ -966,6 +932,14 @@ export function InspectorPanel({
             </div>
           )}
 
+          {!isMultiSelect && selectedNode && (
+            <ElementMetadataSection
+              selectedNode={selectedNode}
+              onSetHtmlAttr={onSetNodeHtmlAttr}
+              onRemoveHtmlAttr={onRemoveNodeHtmlAttr}
+            />
+          )}
+
           {!isMultiSelect && selectedNode?.type === 'Icon' && (
             <section
               aria-label="Wybór ikony"
@@ -999,148 +973,11 @@ export function InspectorPanel({
             </section>
           )}
 
-          {!isMultiSelect && selectedNode && (
-            <section
-              aria-label="Alignment"
-              className="space-y-2 p-3 bg-slate-50 rounded-xl border border-slate-200/80"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <h3 className="text-[11px] font-bold text-slate-500 tracking-wide">
-                    Alignment
-                  </h3>
-                  {canAlignToParent && (
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {alignmentState.layoutKind}
-                    </span>
-                  )}
-                </div>
-                {canAlignToParent && hasAnyAlignment && (
-                  <button
-                    type="button"
-                    aria-label="Resetuj wyrównanie"
-                    onClick={() =>
-                      onUpdateNode(
-                        'className',
-                        clearNodeAlignment(classNameValue),
-                        true
-                      )
-                    }
-                    className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded px-1"
-                  >
-                    <RotateCcw className="w-2.5 h-2.5" />
-                    Reset
-                  </button>
-                )}
-              </div>
-
-              <div
-                role="toolbar"
-                aria-label="Szybkie wyrównanie w kontenerze"
-                className="flex items-center justify-between gap-0.5 p-1 bg-white border border-slate-200 rounded-lg"
-              >
-                {HORIZONTAL_ALIGNMENT_ACTIONS.map(({ align, label, icon: Icon }) => {
-                  const isActive =
-                    canAlignToParent && alignmentState.horizontal === align;
-                  return (
-                    <button
-                      key={align}
-                      type="button"
-                      disabled={!canAlignToParent}
-                      title={label}
-                      aria-label={label}
-                      aria-pressed={isActive}
-                      onClick={() => {
-                        const updated = setNodeHorizontalAlignment(
-                          classNameValue,
-                          parentClassName,
-                          isActive ? '' : align
-                        );
-                        onUpdateNode('className', updated, true);
-                      }}
-                      className={`flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                        isActive
-                          ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-300'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                    </button>
-                  );
-                })}
-
-                <div className="w-px h-4 bg-slate-200 mx-0.5 shrink-0" aria-hidden="true" />
-
-                {VERTICAL_ALIGNMENT_ACTIONS.map(({ align, label, icon: Icon }) => {
-                  const isActive =
-                    canAlignToParent && alignmentState.vertical === align;
-                  return (
-                    <button
-                      key={align}
-                      type="button"
-                      disabled={!canAlignToParent}
-                      title={label}
-                      aria-label={label}
-                      aria-pressed={isActive}
-                      onClick={() => {
-                        const updated = setNodeVerticalAlignment(
-                          classNameValue,
-                          parentClassName,
-                          isActive ? '' : align
-                        );
-                        onUpdateNode('className', updated, true);
-                      }}
-                      className={`flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                        isActive
-                          ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-300'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                    </button>
-                  );
-                })}
-
-                <div className="w-px h-4 bg-slate-200 mx-0.5 shrink-0" aria-hidden="true" />
-
-                <button
-                  type="button"
-                  disabled={!canAlignToParent}
-                  title="Wyśrodkuj w rodzicu (poziomo i pionowo)"
-                  aria-label="Wyśrodkuj w rodzicu"
-                  aria-pressed={
-                    canAlignToParent &&
-                    alignmentState.horizontal === 'center' &&
-                    alignmentState.vertical === 'middle'
-                  }
-                  onClick={() => {
-                    const isBothCentered =
-                      alignmentState.horizontal === 'center' &&
-                      alignmentState.vertical === 'middle';
-                    const updated = isBothCentered
-                      ? clearNodeAlignment(classNameValue)
-                      : centerNodeInParent(classNameValue, parentClassName);
-                    onUpdateNode('className', updated, true);
-                  }}
-                  className={`flex-1 flex items-center justify-center py-1.5 rounded-md transition-colors disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                    canAlignToParent &&
-                    alignmentState.horizontal === 'center' &&
-                    alignmentState.vertical === 'middle'
-                      ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-300'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <Crosshair className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {!canAlignToParent && (
-                <p className="text-[10px] text-slate-400">
-                  Zaznacz element potomny, aby przypiąć go do krawędzi rodzica.
-                </p>
-              )}
-            </section>
-          )}
+          <AlignSection
+            nodes={nodes}
+            selectedIds={activeIds}
+            onReplaceNodes={onReplaceNodes}
+          />
 
           {!isMultiSelect &&
             selectedNode &&
@@ -1962,6 +1799,7 @@ export function InspectorPanel({
 
           <section
             aria-label="Animations"
+            data-testid="inspector-animations-section"
             className="space-y-2.5 p-3 bg-slate-50 rounded-xl border border-slate-200/80"
           >
             <div className="flex items-center justify-between gap-2">
@@ -1971,30 +1809,11 @@ export function InspectorPanel({
               {hasAnyAnimation && (
                 <button
                   type="button"
+                  data-testid="inspector-anim-reset-btn"
                   aria-label="Resetuj animacje"
                   onClick={() => {
                     applyClassUpdate((curr) =>
-                      toggleTailwindGroup(
-                        toggleTailwindGroup(
-                          toggleTailwindGroup(
-                            toggleTailwindGroup(
-                              toggleTailwindGroup(
-                                curr,
-                                [...TRANSITION_PROPERTY_CLASSES],
-                                ''
-                              ),
-                              [...TRANSITION_DURATION_CLASSES],
-                              ''
-                            ),
-                            [...TRANSITION_EASING_CLASSES],
-                            ''
-                          ),
-                          [...HOVER_TRANSFORM_CLASSES],
-                          ''
-                        ),
-                        [...KEYFRAME_ANIMATION_CLASSES],
-                        ''
-                      )
+                      applyAnimationPresetToClassName(curr, null)
                     );
                   }}
                   className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded px-1"
@@ -2003,6 +1822,61 @@ export function InspectorPanel({
                   Reset
                 </button>
               )}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold text-slate-600">
+                  Gotowe presety (Tailwind CSS)
+                </span>
+                {activeAnimationPresetId && (
+                  <span
+                    data-testid="active-animation-preset-badge"
+                    className="text-[9.5px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded"
+                  >
+                    {ANIMATION_PRESETS.find((p) => p.id === activeAnimationPresetId)?.name}
+                  </span>
+                )}
+              </div>
+              <div
+                role="group"
+                aria-label="Presety przejść i animacji CSS"
+                data-testid="animation-presets-grid"
+                className="grid grid-cols-2 gap-1.5"
+              >
+                {ANIMATION_PRESETS.map((preset) => {
+                  const isActive = activeAnimationPresetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-testid={`anim-preset-${preset.id}`}
+                      aria-pressed={isActive}
+                      title={`${preset.description} (${preset.classes.join(' ')})`}
+                      onClick={() => {
+                        applyClassUpdate((curr) =>
+                          applyAnimationPresetToClassName(
+                            curr,
+                            isActive ? null : preset.id
+                          )
+                        );
+                      }}
+                      className={`px-2 py-1.5 rounded-lg border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                        isActive
+                          ? 'bg-blue-50 border-blue-300 text-blue-800 shadow-2xs'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-blue-50/50 hover:border-blue-200'
+                      }`}
+                    >
+                      <span className="block text-[11px] font-semibold leading-tight truncate">
+                        {preset.name}
+                      </span>
+                      <span className="block text-[9px] font-mono text-slate-400 truncate mt-0.5">
+                        {preset.classes[preset.classes.length - 1]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <label className="block space-y-1">

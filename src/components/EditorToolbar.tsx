@@ -39,6 +39,7 @@ import {
 import type {
   ExportFormat,
   NodesMap,
+  TargetFramework,
   ThemeMode,
   ViewportMode,
 } from '../types/editor';
@@ -91,6 +92,8 @@ interface EditorToolbarProps {
   projectSavedFlash: boolean;
   onOpenProjectsModal: () => void;
   onQuickSaveProject: () => void;
+  targetFramework: TargetFramework;
+  onChangeTargetFramework: (framework: TargetFramework) => void;
 }
 
 const VIEWPORT_OPTIONS: Array<{
@@ -149,6 +152,8 @@ export function EditorToolbar({
   projectSavedFlash,
   onOpenProjectsModal,
   onQuickSaveProject,
+  targetFramework,
+  onChangeTargetFramework,
 }: EditorToolbarProps) {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -219,7 +224,7 @@ export function EditorToolbar({
   }, [exportMenuOpen, searchOpen]);
 
   return (
-    <header className="min-h-14 bg-white border-b border-slate-200 px-2 py-1 flex flex-wrap items-center justify-between gap-1 shrink-0 z-20">
+    <header className="min-h-14 bg-white border-b border-slate-200 px-1.5 py-1 flex flex-wrap items-center justify-between gap-1 shrink-0 z-20">
       <div className="flex items-center gap-0.5 shrink-0">
         <button
           type="button"
@@ -261,13 +266,13 @@ export function EditorToolbar({
         >
           <Redo2 className="w-3.5 h-3.5" />
         </button>
-        <div className="h-5 w-px bg-slate-200" aria-hidden="true" />
+        <div className="h-4 w-px bg-slate-200 hidden xl:block" aria-hidden="true" />
         <button
           type="button"
           onClick={onReset}
           title={confirmReset ? 'Kliknij ponownie, aby zresetować płótno' : 'Resetuj płótno'}
           aria-label={confirmReset ? 'Potwierdź reset płótna' : 'Resetuj płótno'}
-          className={`flex items-center gap-1 p-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center gap-1 p-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             confirmReset
               ? 'bg-red-600 text-white px-2'
               : 'text-slate-600 hover:bg-slate-100'
@@ -277,7 +282,6 @@ export function EditorToolbar({
           {confirmReset && <span>Potwierdź</span>}
         </button>
 
-        <div className="h-5 w-px bg-slate-200" aria-hidden="true" />
         <div className="relative shrink-0" ref={searchPopoverRef}>
           <button
             type="button"
@@ -424,13 +428,11 @@ export function EditorToolbar({
           aria-label="Importuj stronę z URL"
           title="Import Webpage (skanuj URL i odtwórz UI)"
           onClick={onOpenWebpageImport}
-          className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="flex items-center gap-1 p-1 rounded-lg text-[11px] font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" />
           <span className="hidden 2xl:inline">Import URL</span>
         </button>
-
-        <div className="h-5 w-px bg-slate-200" aria-hidden="true" />
 
         <button
           type="button"
@@ -442,7 +444,7 @@ export function EditorToolbar({
               : 'Projekty — Zapisz i otwórz projekt'
           }
           onClick={onOpenProjectsModal}
-          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center gap-1 p-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             activeProjectName
               ? 'bg-blue-50 border-blue-200 text-blue-700'
               : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -462,7 +464,7 @@ export function EditorToolbar({
               : 'Zapisz projekt (Ctrl+S)'
           }
           onClick={onQuickSaveProject}
-          className={`flex items-center gap-1 p-1.5 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center gap-1 p-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             projectSavedFlash
               ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
               : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -477,6 +479,41 @@ export function EditorToolbar({
       </div>
 
       <div className="hidden sm:flex items-center gap-1 shrink-0">
+        <div
+          role="group"
+          data-testid="framework-selector"
+          aria-label="Docelowy framework UI"
+          title="Wybierz docelowy framework UI (React JSX lub semantyczny HTML5)"
+          className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 shrink-0"
+        >
+          <button
+            type="button"
+            data-testid="framework-option-react"
+            aria-pressed={targetFramework === 'react'}
+            onClick={() => onChangeTargetFramework('react')}
+            className={`px-1.5 py-0.5 rounded-md text-[11px] font-semibold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              targetFramework === 'react'
+                ? 'bg-white text-blue-600 shadow-sm'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            React
+          </button>
+          <button
+            type="button"
+            data-testid="framework-option-html5"
+            aria-pressed={targetFramework === 'html5'}
+            onClick={() => onChangeTargetFramework('html5')}
+            className={`px-1.5 py-0.5 rounded-md text-[11px] font-semibold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              targetFramework === 'html5'
+                ? 'bg-white text-orange-600 shadow-sm'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            HTML5
+          </button>
+        </div>
+
         <div
           role="group"
           aria-label="Rozmiar podglądu"
@@ -570,7 +607,7 @@ export function EditorToolbar({
           aria-pressed={multiSelectMode}
           disabled={previewMode || showCode || responsivePreview}
           onClick={onToggleMultiSelect}
-          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center gap-1 p-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             multiSelectMode && !previewMode && !showCode && !responsivePreview
               ? 'bg-violet-50 border-violet-300 text-violet-700'
               : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -594,7 +631,7 @@ export function EditorToolbar({
           aria-pressed={showGuides}
           disabled={previewMode || showCode || responsivePreview}
           onClick={onToggleGuides}
-          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center gap-1 p-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             showGuides && !previewMode && !showCode && !responsivePreview
               ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
               : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -612,7 +649,7 @@ export function EditorToolbar({
           aria-pressed={showRulers}
           disabled={showCode || responsivePreview}
           onClick={onToggleRulers}
-          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center gap-1 p-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             showRulers && !showCode && !responsivePreview
               ? 'bg-blue-50 border-blue-300 text-blue-700'
               : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -627,7 +664,7 @@ export function EditorToolbar({
           title="Kopiuj JSON drzewa"
           aria-label="Kopiuj JSON drzewa"
           onClick={onCopyTreeJson}
-          className={`flex items-center justify-center p-1.5 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center p-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             copiedJson
               ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
               : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -650,16 +687,18 @@ export function EditorToolbar({
           aria-label="Export PDF"
           disabled={showCode || isExportingPdf}
           onClick={onExportPdf}
-          className="flex items-center justify-center p-1.5 rounded-lg text-[11px] font-semibold border bg-white border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="flex items-center justify-center p-1 rounded-lg text-[11px] font-semibold border bg-white border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           <FileDown className="w-3.5 h-3.5" />
         </button>
 
         <button
           type="button"
+          title={previewMode ? 'Wróć do edycji płótna' : 'Podgląd interfejsu'}
+          aria-label={previewMode ? 'Edycja' : 'Podgląd'}
           aria-pressed={previewMode}
           onClick={onTogglePreview}
-          className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center gap-1 p-1 2xl:px-1.5 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             previewMode
               ? 'bg-blue-50 border-blue-300 text-blue-700'
               : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -667,11 +706,13 @@ export function EditorToolbar({
         >
           {previewMode ? (
             <>
-              <Edit3 className="w-3.5 h-3.5" /> Edycja
+              <Edit3 className="w-3.5 h-3.5" />
+              <span className="hidden 2xl:inline">Edycja</span>
             </>
           ) : (
             <>
-              <Eye className="w-3.5 h-3.5" /> Podgląd
+              <Eye className="w-3.5 h-3.5" />
+              <span className="hidden 2xl:inline">Podgląd</span>
             </>
           )}
         </button>
@@ -721,7 +762,12 @@ export function EditorToolbar({
                 >
                   <span className="flex items-center gap-2">
                     <FileText className="w-3.5 h-3.5 text-orange-500" />
-                    Export HTML
+                    Export HTML5
+                    {targetFramework === 'html5' && (
+                      <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-orange-50 text-orange-600">
+                        cel
+                      </span>
+                    )}
                   </span>
                   <span className="text-[10px] font-mono text-slate-400">.html</span>
                 </button>
@@ -737,6 +783,11 @@ export function EditorToolbar({
                   <span className="flex items-center gap-2">
                     <FileCode2 className="w-3.5 h-3.5 text-blue-500" />
                     Export React
+                    {targetFramework === 'react' && (
+                      <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-blue-50 text-blue-600">
+                        cel
+                      </span>
+                    )}
                   </span>
                   <span className="text-[10px] font-mono text-slate-400">.jsx</span>
                 </button>
@@ -805,7 +856,7 @@ export function EditorToolbar({
               : 'Tryb ciemny aplikacji (Dark Mode)'
           }
           onClick={onToggleThemeMode}
-          className={`p-1.5 rounded-lg border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`p-1 rounded-lg border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             themeMode === 'dark'
               ? 'bg-amber-50 border-amber-300 text-amber-700'
               : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -818,7 +869,6 @@ export function EditorToolbar({
           )}
         </button>
 
-        <div className="h-5 w-px bg-slate-200" aria-hidden="true" />
         <button
           type="button"
           data-testid="toggle-right-sidebar-btn"

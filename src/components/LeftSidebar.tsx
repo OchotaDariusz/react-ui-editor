@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDrag } from 'react-dnd';
 import {
+  BookOpen,
   Bookmark,
   Clock,
+  Copy,
   CreditCard,
+  Eye,
+  EyeOff,
   FolderOpen,
   GripVertical,
+  Group,
   Heading,
   History,
   Image as ImageIcon,
@@ -13,6 +18,7 @@ import {
   Layout,
   LayoutGrid,
   LayoutTemplate,
+  Lock,
   Megaphone,
   MousePointer2,
   PanelLeftClose,
@@ -25,6 +31,7 @@ import {
   TextCursorInput,
   Trash2,
   Type,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
@@ -51,8 +58,10 @@ import {
   filterComponentsByQuery,
   normalizeSearchText,
 } from '../utils/editorLogic';
+import type { UiLibraryComponent } from '../utils/uiLibrary';
 import { AssetsPanel } from './AssetsPanel';
 import { LayerTreeItem } from './LayerTreeItem';
+import { LibraryPanel } from './LibraryPanel';
 
 interface LeftSidebarProps {
   leftTab: LeftTab;
@@ -61,6 +70,7 @@ interface LeftSidebarProps {
   onAddIconNode: (iconName: string) => void;
   onAddCardPreset: () => void;
   onInsertPageTemplate: (blueprint: TemplateBlueprintNode) => void;
+  onInsertLibraryComponent: (item: UiLibraryComponent) => void;
   savedComponents: SavedComponentEntry[];
   onSaveSelectedComponent: (customName?: string) => void;
   onInsertSavedComponent: (entry: SavedComponentEntry) => void;
@@ -90,21 +100,66 @@ interface LeftSidebarProps {
   matchingSearchIds?: ReadonlySet<string>;
   onSelectNode: (id: string, additive?: boolean) => void;
   onToggleNodeVisibility: (id: string) => void;
+  onToggleNodeLock: (id: string) => void;
+  onGroupNodesIntoContainer: (targetIds: string[]) => void;
+  onDuplicateNodeById: (nodeId: string) => void;
+  onDeleteNodeById: (nodeId: string) => void;
 }
 
 const BASIC_COMPONENTS: Array<{
   type: NodeType;
   label: string;
+  keywords: string;
   icon: typeof Layout;
 }> = [
-  { type: 'Container', label: 'Kontener', icon: Layout },
-  { type: 'Grid', label: 'Grid', icon: LayoutGrid },
-  { type: 'Heading', label: 'Nagłówek', icon: Heading },
-  { type: 'Text', label: 'Tekst', icon: Type },
-  { type: 'Button', label: 'Przycisk', icon: Square },
-  { type: 'Badge', label: 'Odznaka', icon: Tag },
-  { type: 'Input', label: 'Input', icon: TextCursorInput },
-  { type: 'Image', label: 'Obraz', icon: ImageIcon },
+  {
+    type: 'Container',
+    label: 'Kontener',
+    keywords: 'div box wrapper sekcja flex layout container grupa',
+    icon: Layout,
+  },
+  {
+    type: 'Grid',
+    label: 'Grid',
+    keywords: 'siatka kolumny layout columns css grid responsive',
+    icon: LayoutGrid,
+  },
+  {
+    type: 'Heading',
+    label: 'Nagłówek',
+    keywords: 'h1 h2 title tytul header typography heading',
+    icon: Heading,
+  },
+  {
+    type: 'Text',
+    label: 'Tekst',
+    keywords: 'p paragraph akapit opis copy body text',
+    icon: Type,
+  },
+  {
+    type: 'Button',
+    label: 'Przycisk',
+    keywords: 'btn cta action submit link click button',
+    icon: Square,
+  },
+  {
+    type: 'Badge',
+    label: 'Odznaka',
+    keywords: 'tag pill label chip status badge etykieta',
+    icon: Tag,
+  },
+  {
+    type: 'Input',
+    label: 'Input',
+    keywords: 'pole formularz form text field email search input',
+    icon: TextCursorInput,
+  },
+  {
+    type: 'Image',
+    label: 'Obraz',
+    keywords: 'img photo picture zdjecie grafika media avatar image',
+    icon: ImageIcon,
+  },
 ];
 
 const PRESET_SECTIONS = [
@@ -113,7 +168,7 @@ const PRESET_SECTIONS = [
     type: 'CardPreset',
     label: 'Karta Produktu',
     description: 'Obraz + Tytuł + Opis + CTA',
-    keywords: 'sekcja obraz tytul opis cta card',
+    keywords: 'sekcja obraz tytul opis cta card product preset kafelek',
   },
 ] as const;
 
@@ -152,6 +207,7 @@ function DraggableBasicComponentTile({
         drag(el);
       }}
       type="button"
+      data-testid={`component-tile-${type.toLowerCase()}`}
       onClick={onClickAdd}
       title={`${label} — przeciągnij na płótno lub kliknij`}
       className={`flex flex-col items-center justify-center p-3 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl transition-all group cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
@@ -184,6 +240,7 @@ function DraggableCardPresetButton({ onClickAdd }: { onClickAdd: () => void }) {
         drag(el);
       }}
       type="button"
+      data-testid="component-preset-product-card"
       onClick={onClickAdd}
       title="Karta Produktu — przeciągnij na płótno lub kliknij"
       className={`w-full flex items-center gap-3 p-3 bg-gradient-to-r from-slate-50 to-blue-50/40 dark:from-slate-800 dark:to-slate-900 hover:from-blue-50 hover:to-blue-100/60 dark:hover:from-slate-700 dark:hover:to-slate-800 border border-slate-200 hover:border-blue-300 rounded-xl transition-all text-left cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
@@ -338,6 +395,7 @@ export function LeftSidebar({
   onAddIconNode,
   onAddCardPreset,
   onInsertPageTemplate,
+  onInsertLibraryComponent,
   savedComponents,
   onSaveSelectedComponent,
   onInsertSavedComponent,
@@ -367,6 +425,10 @@ export function LeftSidebar({
   matchingSearchIds,
   onSelectNode,
   onToggleNodeVisibility,
+  onToggleNodeLock,
+  onGroupNodesIntoContainer,
+  onDuplicateNodeById,
+  onDeleteNodeById,
 }: LeftSidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [iconQuery, setIconQuery] = useState('');
@@ -375,6 +437,74 @@ export function LeftSidebar({
   const [historyFilter, setHistoryFilter] = useState<
     'all' | ComponentHistoryEventType
   >('all');
+  const [layerContextMenu, setLayerContextMenu] = useState<{
+    nodeId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!layerContextMenu) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (
+        contextMenuRef.current &&
+        !contextMenuRef.current.contains(event.target as Node)
+      ) {
+        setLayerContextMenu(null);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLayerContextMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [layerContextMenu]);
+
+  useEffect(() => {
+    if (leftTab !== 'layers' && layerContextMenu) {
+      setLayerContextMenu(null);
+    }
+  }, [leftTab, layerContextMenu]);
+
+  const handleOpenLayerContextMenu = (
+    nodeId: string,
+    coords: { x: number; y: number }
+  ) => {
+    if (nodeId === 'root') return;
+    if (!selectedIds.includes(nodeId)) {
+      onSelectNode(nodeId, false);
+    }
+    const maxX = typeof window !== 'undefined' ? window.innerWidth - 230 : 300;
+    const maxY = typeof window !== 'undefined' ? window.innerHeight - 190 : 400;
+    setLayerContextMenu({
+      nodeId,
+      x: Math.max(8, Math.min(coords.x, maxX)),
+      y: Math.max(8, Math.min(coords.y, maxY)),
+    });
+  };
+
+  const selectedNonRootIds = useMemo(
+    () => selectedIds.filter((id) => id !== 'root' && Boolean(nodes[id])),
+    [selectedIds, nodes]
+  );
+
+  const contextMenuTargetIds = useMemo(() => {
+    if (!layerContextMenu) return [];
+    if (
+      selectedNonRootIds.includes(layerContextMenu.nodeId) &&
+      selectedNonRootIds.length > 0
+    ) {
+      return selectedNonRootIds;
+    }
+    return [layerContextMenu.nodeId];
+  }, [layerContextMenu, selectedNonRootIds]);
 
   const filteredBasicComponents = useMemo(
     () => filterComponentsByQuery(BASIC_COMPONENTS, searchQuery),
@@ -479,49 +609,65 @@ export function LeftSidebar({
       <div
         role="tablist"
         aria-label="Panel zasobów"
-        className="grid grid-cols-7 p-1 gap-0.5 border-b border-slate-100 bg-slate-50/70 shrink-0"
+        className="grid grid-cols-4 p-1.5 gap-1 border-b border-slate-100 bg-slate-50/70 shrink-0"
       >
         <button
           type="button"
           role="tab"
           aria-selected={leftTab === 'components'}
           onClick={() => onChangeTab('components')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             leftTab === 'components'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <Plus className="w-3.5 h-3.5 shrink-0" />
+          <Plus className="w-3 h-3 shrink-0" aria-hidden="true" />
           Elementy
         </button>
         <button
           type="button"
           role="tab"
-          aria-selected={leftTab === 'icons'}
-          onClick={() => onChangeTab('icons')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            leftTab === 'icons'
+          data-testid="left-tab-library"
+          title="UI Component Library"
+          aria-selected={leftTab === 'library'}
+          onClick={() => onChangeTab('library')}
+          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+            leftTab === 'library'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <Sparkles className="w-3.5 h-3.5 shrink-0" />
-          Icons
+          <BookOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
+          Library
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={leftTab === 'templates'}
           onClick={() => onChangeTab('templates')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             leftTab === 'templates'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <LayoutTemplate className="w-3.5 h-3.5 shrink-0" />
+          <LayoutTemplate className="w-3 h-3 shrink-0" aria-hidden="true" />
           Templates
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={leftTab === 'icons'}
+          onClick={() => onChangeTab('icons')}
+          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+            leftTab === 'icons'
+              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
+          }`}
+        >
+          <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+          Icons
         </button>
         <button
           type="button"
@@ -530,13 +676,13 @@ export function LeftSidebar({
           aria-label="Saved Components"
           aria-selected={leftTab === 'saved'}
           onClick={() => onChangeTab('saved')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             leftTab === 'saved'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <Bookmark className="w-3.5 h-3.5 shrink-0" />
+          <Bookmark className="w-3 h-3 shrink-0" aria-hidden="true" />
           Saved
         </button>
         <button
@@ -546,13 +692,13 @@ export function LeftSidebar({
           aria-label="Assets"
           aria-selected={leftTab === 'assets'}
           onClick={() => onChangeTab('assets')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             leftTab === 'assets'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+          <FolderOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
           Assets
         </button>
         <button
@@ -561,13 +707,13 @@ export function LeftSidebar({
           title="Component History"
           aria-selected={leftTab === 'history'}
           onClick={() => onChangeTab('history')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             leftTab === 'history'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <History className="w-3.5 h-3.5 shrink-0" />
+          <History className="w-3 h-3 shrink-0" aria-hidden="true" />
           History
         </button>
         <button
@@ -575,66 +721,81 @@ export function LeftSidebar({
           role="tab"
           aria-selected={leftTab === 'layers'}
           onClick={() => onChangeTab('layers')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             leftTab === 'layers'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <Layers className="w-3.5 h-3.5 shrink-0" />
+          <Layers className="w-3 h-3 shrink-0" aria-hidden="true" />
           Warstwy
         </button>
       </div>
 
       {leftTab === 'components' ? (
         <div className="p-3.5 flex-1 overflow-y-auto space-y-4">
-          <div className="relative">
-            <Search
-              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              aria-label="Szukaj komponentów"
-              placeholder="Szukaj komponentu..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && searchQuery) {
-                  setSearchQuery('');
-                  return;
-                }
-                if (e.key === 'Enter') {
-                  const trimmed = searchQuery.trim();
-                  if (!trimmed) return;
-                  const topBasic = filteredBasicComponents[0];
-                  const topPreset = filteredPresets[0];
-                  if (topBasic) {
-                    onRecordRecentSearch({
-                      type: topBasic.type,
-                      label: topBasic.label,
-                      query: trimmed,
-                    });
-                  } else if (topPreset) {
-                    onRecordRecentSearch({
-                      type: topPreset.type,
-                      label: topPreset.label,
-                      query: trimmed,
-                    });
+          <div className="space-y-1.5">
+            <div className="relative">
+              <Search
+                className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                data-testid="components-search-input"
+                aria-label="Szukaj komponentów"
+                placeholder="Szukaj komponentu (np. button, karta, div)..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && searchQuery) {
+                    setSearchQuery('');
+                    return;
                   }
-                }
-              }}
-              className="w-full pl-8 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-colors"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                aria-label="Wyczyść wyszukiwanie"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                  if (e.key === 'Enter') {
+                    const trimmed = searchQuery.trim();
+                    if (!trimmed) return;
+                    const topBasic = filteredBasicComponents[0];
+                    const topPreset = filteredPresets[0];
+                    if (topBasic) {
+                      onRecordRecentSearch({
+                        type: topBasic.type,
+                        label: topBasic.label,
+                        query: trimmed,
+                      });
+                    } else if (topPreset) {
+                      onRecordRecentSearch({
+                        type: topPreset.type,
+                        label: topPreset.label,
+                        query: trimmed,
+                      });
+                    }
+                  }
+                }}
+                className="w-full pl-8 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-colors"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  data-testid="components-search-clear"
+                  aria-label="Wyczyść wyszukiwanie"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            {searchQuery.trim() && (
+              <div className="flex items-center justify-between text-[10px] text-slate-500 px-0.5">
+                <span data-testid="components-search-count">
+                  Znaleziono:{' '}
+                  <strong className="font-semibold text-slate-700 tabular-nums">
+                    {filteredBasicComponents.length + filteredPresets.length}
+                  </strong>
+                </span>
+                <span>Przeciągnij na płótno</span>
+              </div>
             )}
           </div>
 
@@ -785,6 +946,12 @@ export function LeftSidebar({
             </div>
           )}
         </div>
+      ) : leftTab === 'library' ? (
+        <LibraryPanel
+          nodes={nodes}
+          selectedId={selectedId}
+          onInsertLibraryComponent={onInsertLibraryComponent}
+        />
       ) : leftTab === 'icons' ? (
         <div
           className="p-3.5 flex-1 overflow-y-auto space-y-3"
@@ -1166,19 +1333,156 @@ export function LeftSidebar({
         </div>
       ) : (
         <div
-          className="p-2 flex-1 overflow-y-auto"
+          className="p-2 flex-1 overflow-y-auto flex flex-col gap-2"
           aria-label="Drzewo warstw"
         >
-          <LayerTreeItem
-            id="root"
-            nodes={nodes}
-            selectedId={selectedId}
-            selectedIds={selectedIds}
-            highlightedNodeId={highlightedNodeId}
-            matchingSearchIds={matchingSearchIds}
-            onSelect={onSelectNode}
-            onToggleVisibility={onToggleNodeVisibility}
-          />
+          <div className="flex items-center justify-between gap-2 px-1.5 py-1 bg-slate-50 border border-slate-200/80 rounded-lg shrink-0">
+            <span className="text-[10px] text-slate-500 truncate">
+              {selectedNonRootIds.length > 1
+                ? `Zaznaczono: ${selectedNonRootIds.length}`
+                : 'PPM na warstwie otwiera menu'}
+            </span>
+            <button
+              type="button"
+              data-testid="layers-group-into-container-btn"
+              disabled={selectedNonRootIds.length === 0}
+              onClick={() => onGroupNodesIntoContainer(selectedNonRootIds)}
+              title="Zawiń zaznaczone elementy w nowy kontener (div)"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 disabled:opacity-40 disabled:pointer-events-none transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            >
+              <Group className="w-3 h-3" aria-hidden="true" />
+              <span>
+                Group{selectedNonRootIds.length > 1 ? ` (${selectedNonRootIds.length})` : ''}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0">
+            <LayerTreeItem
+              id="root"
+              nodes={nodes}
+              selectedId={selectedId}
+              selectedIds={selectedIds}
+              highlightedNodeId={highlightedNodeId}
+              matchingSearchIds={matchingSearchIds}
+              onSelect={onSelectNode}
+              onToggleVisibility={onToggleNodeVisibility}
+              onToggleLock={onToggleNodeLock}
+              onOpenContextMenu={handleOpenLayerContextMenu}
+            />
+          </div>
+
+          {layerContextMenu && nodes[layerContextMenu.nodeId] && (
+            <>
+              <style id="layer-context-menu-pos">{`[data-testid="layer-context-menu"]{left:${layerContextMenu.x}px;top:${layerContextMenu.y}px;}`}</style>
+              <div
+                ref={contextMenuRef}
+                role="menu"
+                aria-label="Menu kontekstowe warstwy"
+                data-testid="layer-context-menu"
+                className="fixed z-50 w-56 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 text-xs"
+              >
+                <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 truncate border-b border-slate-100 mb-1">
+                  {contextMenuTargetIds.length > 1
+                    ? `${contextMenuTargetIds.length} zaznaczone warstwy`
+                    : nodes[layerContextMenu.nodeId].name ||
+                      nodes[layerContextMenu.nodeId].type}
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="layer-ctx-group-container"
+                  disabled={Boolean(nodes[layerContextMenu.nodeId].locked)}
+                  onClick={() => {
+                    onGroupNodesIntoContainer(contextMenuTargetIds);
+                    setLayerContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition-colors"
+                >
+                  <Group className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Group into Container
+                    {contextMenuTargetIds.length > 1
+                      ? ` (${contextMenuTargetIds.length})`
+                      : ''}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="layer-ctx-duplicate"
+                  disabled={Boolean(nodes[layerContextMenu.nodeId].locked)}
+                  onClick={() => {
+                    onDuplicateNodeById(layerContextMenu.nodeId);
+                    setLayerContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition-colors"
+                >
+                  <Copy className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                  <span>Duplikuj</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="layer-ctx-toggle-lock"
+                  onClick={() => {
+                    onToggleNodeLock(layerContextMenu.nodeId);
+                    setLayerContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors"
+                >
+                  {nodes[layerContextMenu.nodeId].locked ? (
+                    <>
+                      <Unlock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                      <span>Odblokuj warstwę</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                      <span>Zablokuj warstwę</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="layer-ctx-toggle-visibility"
+                  onClick={() => {
+                    onToggleNodeVisibility(layerContextMenu.nodeId);
+                    setLayerContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition-colors"
+                >
+                  {nodes[layerContextMenu.nodeId].hidden ? (
+                    <>
+                      <Eye className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                      <span>Pokaż warstwę</span>
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                      <span>Ukryj warstwę</span>
+                    </>
+                  )}
+                </button>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="layer-ctx-delete"
+                  disabled={Boolean(nodes[layerContextMenu.nodeId].locked)}
+                  onClick={() => {
+                    onDeleteNodeById(layerContextMenu.nodeId);
+                    setLayerContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-red-600 hover:bg-red-50 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Usuń</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
     </aside>

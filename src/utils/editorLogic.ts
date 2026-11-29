@@ -23,6 +23,7 @@ import type {
   ThemeVariable,
 } from '../types/editor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
+import { formatHtmlAttrsForJsx } from './elementMetadata';
 
 export const generateId = (): string =>
   `node_${Math.random().toString(36).slice(2, 9)}`;
@@ -596,6 +597,7 @@ const buildNodeJSX = (
   const props = node.props || {};
   const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
   let propsStr = cleanClass ? ` className="${escapeAttr(cleanClass)}"` : '';
+  propsStr += formatHtmlAttrsForJsx(node.htmlAttrs);
 
   if (node.type === 'Input' && props.placeholder) {
     propsStr += ` placeholder="${escapeAttr(props.placeholder)}"`;
@@ -658,6 +660,7 @@ const buildNodeJSXMinified = (nodes: NodesMap, id: string): string => {
   const props = node.props || {};
   const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
   let propsStr = cleanClass ? ` className="${escapeAttr(cleanClass)}"` : '';
+  propsStr += formatHtmlAttrsForJsx(node.htmlAttrs);
 
   if (node.type === 'Input' && props.placeholder) {
     propsStr += ` placeholder="${escapeAttr(props.placeholder)}"`;
@@ -1801,6 +1804,9 @@ export const HOVER_TRANSFORM_CLASSES = [
 
 export const KEYFRAME_ANIMATION_CLASSES = [
   'animate-none',
+  'animate-fade-in',
+  'animate-slide-up',
+  'animate-scale-in',
   'animate-spin',
   'animate-ping',
   'animate-pulse',
@@ -2892,14 +2898,174 @@ export const insertAssetAtTarget = (
     idFactory
   );
 
+const GROUP_INHERITED_LAYOUT_RE =
+  /^(?:flex|inline-flex|flex-(?:row|col|row-reverse|col-reverse|wrap|nowrap)|grid|inline-grid|grid-cols-\S+|gap(?:-[xy])?-\S+|items-\S+|justify-\S+|content-\S+)$/;
 
+const extractInheritedGroupLayoutClasses = (parentClassName = ''): string => {
+  const inherited = parentClassName
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((token) => GROUP_INHERITED_LAYOUT_RE.test(token));
 
+  if (inherited.length === 0) {
+    return 'flex flex-col gap-3';
+  }
+  return Array.from(new Set(inherited)).join(' ');
+};
 
+const collectTreeOrder = (nodes: NodesMap, rootId = 'root'): string[] => {
+  const order: string[] = [];
+  const visited = new Set<string>();
+  const walk = (id: string) => {
+    if (visited.has(id)) return;
+    const node = nodes[id];
+    if (!node) return;
+    visited.add(id);
+    order.push(id);
+    for (const childId of node.children || []) {
+      walk(childId);
+    }
+  };
+  walk(rootId);
+  return order;
+};
 
+/**
+ * Wraps one or more selected non-root nodes into a new Container (<div>) node,
+ * maintaining their visual order and inheriting parent flex/grid layout classes
+ * so their arrangement stays consistent while allowing bulk styling/positioning.
+ */
+export const groupNodesIntoContainer = (
+  prev: NodesMap,
+  rawSelectedIds: string[],
+  idFactory: () => string = generateId
+): { nodes: NodesMap; containerId: string | null } => {
+  const uniqueValid = Array.from(
+    new Set(
+      rawSelectedIds.filter(
+        (id) => id !== 'root' && Boolean(prev[id]) && Boolean(prev[id].parentId)
+      )
+    )
+  );
+  if (uniqueValid.length === 0) {
+    return { nodes: prev, containerId: null };
+  }
 
+  // Exclude any node whose ancestor is also selected so nested subtrees stay intact
+  const topLevelSelected = uniqueValid.filter(
+    (id) =>
+      !uniqueValid.some(
+        (otherId) => otherId !== id && isDescendantOrSelf(prev, id, otherId)
+      )
+  );
+  if (topLevelSelected.length === 0) {
+    return { nodes: prev, containerId: null };
+  }
 
+  // Order selected nodes by their visual DFS pre-order in the document tree
+  const treeOrder = collectTreeOrder(prev, 'root');
+  const orderIndex = new Map<string, number>();
+  treeOrder.forEach((id, idx) => orderIndex.set(id, idx));
 
+  const orderedIds = [...topLevelSelected].sort(
+    (a, b) => (orderIndex.get(a) ?? 999999) - (orderIndex.get(b) ?? 999999)
+  );
 
+  // Target parent is the parent of the earliest selected node (guaranteed not to be a descendant of any selected node)
+  const firstNode = prev[orderedIds[0]];
+  let targetParentId = firstNode?.parentId || 'root';
+  if (
+    !prev[targetParentId] ||
+    orderedIds.some((selId) => isDescendantOrSelf(prev, targetParentId, selId))
+  ) {
+    targetParentId = 'root';
+  }
 
+  const targetParent = prev[targetParentId];
+  if (!targetParent) {
+    return { nodes: prev, containerId: null };
+  }
 
+  const selectedSet = new Set(orderedIds);
 
+  // Determine insertion index inside targetParent before removing selected items
+  const firstIndexInTargetParent = targetParent.children.findIndex((childId) =>
+    selectedSet.has(childId)
+  );
+
+  const containerId = idFactory();
+  const inheritedLayout = extractInheritedGroupLayoutClasses(
+    targetParent.props?.className
+  );
+
+  const nextNodes: NodesMap = { ...prev };
+
+  // Remove selected nodes from all affected old parents
+  const affectedOldParentIds = new Set<string>();
+  for (const nodeId of orderedIds) {
+    const pId = prev[nodeId]?.parentId;
+    if (pId && pId !== targetParentId && nextNodes[pId]) {
+      affectedOldParentIds.add(pId);
+    }
+  }
+  for (const pId of affectedOldParentIds) {
+    const oldParent = nextNodes[pId];
+    nextNodes[pId] = {
+      ...oldParent,
+      children: oldParent.children.filter((cid) => !selectedSet.has(cid)),
+    };
+  }
+
+  // Build updated children array for targetParent with containerId inserted at original position
+  const nextTargetChildren: string[] = [];
+  let inserted = false;
+  for (let i = 0; i < targetParent.children.length; i++) {
+    const childId = targetParent.children[i];
+    if (selectedSet.has(childId)) {
+      if (!inserted) {
+        nextTargetChildren.push(containerId);
+        inserted = true;
+      }
+      continue;
+    }
+    nextTargetChildren.push(childId);
+  }
+  if (!inserted) {
+    const safeIdx =
+      firstIndexInTargetParent >= 0
+        ? firstIndexInTargetParent
+        : nextTargetChildren.length;
+    nextTargetChildren.splice(safeIdx, 0, containerId);
+  }
+
+  nextNodes[containerId] = {
+    id: containerId,
+    type: 'Container',
+    name: 'Grupa (Container)',
+    parentId: targetParentId,
+    props: {
+      className: inheritedLayout,
+    },
+    children: orderedIds,
+  };
+
+  nextNodes[targetParentId] = {
+    ...targetParent,
+    children: nextTargetChildren,
+  };
+
+  for (const nodeId of orderedIds) {
+    const existing = nextNodes[nodeId];
+    if (existing) {
+      nextNodes[nodeId] = {
+        ...existing,
+        parentId: containerId,
+      };
+    }
+  }
+
+  return {
+    nodes: nextNodes,
+    containerId,
+  };
+};

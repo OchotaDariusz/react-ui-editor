@@ -8,6 +8,7 @@ import { buildThemeCssRules, isContainerNodeType } from './editorLogic';
 import { buildElementCustomStyleCssRules } from './cssEditor';
 import { getBootstrapAssets } from './bootstrapSupport';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
+import { buildUsedAnimationKeyframesCss } from './elementMetadata';
 
 export type CodePreviewFormat = 'react' | 'html' | 'svg';
 
@@ -59,10 +60,30 @@ export const buildExportFileName = (
   return `${base}.${cleanExt}`;
 };
 
+interface HtmlBuildContext {
+  semanticHtml5: boolean;
+  usedH1: boolean;
+}
+
+const resolveSemanticContainerTag = (
+  node: NodesMap[string],
+  id: string
+): string => {
+  if (id === 'root') return 'main';
+  const normalizedName = (node.name || '').toLowerCase();
+  if (/(nav|nawigacj|menu)/.test(normalizedName)) return 'nav';
+  if (/(header|nagłówek|naglowek|hero)/.test(normalizedName)) return 'header';
+  if (/(footer|stopk)/.test(normalizedName)) return 'footer';
+  if (/(card|kart|article|artykuł|artykul)/.test(normalizedName)) return 'article';
+  if (node.parentId === 'root') return 'section';
+  return 'div';
+};
+
 const buildNodeHtml = (
   nodes: NodesMap,
   id: string,
-  indent = '    '
+  indent = '    ',
+  ctx: HtmlBuildContext = { semanticHtml5: false, usedH1: false }
 ): string => {
   const node = nodes[id];
   if (!node) return '';
@@ -98,17 +119,20 @@ const buildNodeHtml = (
   }
 
   if (isContainerNodeType(node.type)) {
+    const tag = ctx.semanticHtml5 ? resolveSemanticContainerTag(node, id) : 'div';
     if (node.children.length === 0) {
-      return `${indent}<div${attrStr}></div>\n`;
+      return `${indent}<${tag}${attrStr}></${tag}>\n`;
     }
     const inner = node.children
-      .map((childId) => buildNodeHtml(nodes, childId, indent + '  '))
+      .map((childId) => buildNodeHtml(nodes, childId, indent + '  ', ctx))
       .join('');
-    return `${indent}<div${attrStr}>\n${inner}${indent}</div>\n`;
+    return `${indent}<${tag}${attrStr}>\n${inner}${indent}</${tag}>\n`;
   }
 
   if (node.type === 'Heading') {
-    return `${indent}<h2${attrStr}>${escapeXmlText(node.content || '')}</h2>\n`;
+    const headingTag =
+      ctx.semanticHtml5 && !ctx.usedH1 ? ((ctx.usedH1 = true), 'h1') : 'h2';
+    return `${indent}<${headingTag}${attrStr}>${escapeXmlText(node.content || '')}</${headingTag}>\n`;
   }
   if (node.type === 'Text') {
     return `${indent}<p${attrStr}>${escapeXmlText(node.content || '')}</p>\n`;
@@ -146,6 +170,7 @@ export const generateHtmlExport = (
   options?: {
     sharedThemeCss?: string;
     bootstrapVersion?: BootstrapVersion;
+    semanticHtml5?: boolean;
   }
 ): string => {
   const title = seo?.title?.trim() || 'React UI Studio Export';
@@ -158,7 +183,14 @@ export const generateHtmlExport = (
   );
   const sharedCss = options?.sharedThemeCss?.trim() || '';
   const elementCustomCss = buildElementCustomStyleCssRules(nodes);
-  const themeCss = [baseThemeCss, scopedOverridesCss, sharedCss, elementCustomCss]
+  const usedAnimationKeyframesCss = buildUsedAnimationKeyframesCss(nodes);
+  const themeCss = [
+    baseThemeCss,
+    scopedOverridesCss,
+    sharedCss,
+    elementCustomCss,
+    usedAnimationKeyframesCss,
+  ]
     .filter(Boolean)
     .join('\n');
 
@@ -197,7 +229,10 @@ export const generateHtmlExport = (
     headLines.push('  </style>');
   }
 
-  const bodyMarkup = buildNodeHtml(nodes, 'root', '  ');
+  const bodyMarkup = buildNodeHtml(nodes, 'root', '  ', {
+    semanticHtml5: Boolean(options?.semanticHtml5),
+    usedH1: false,
+  });
   const scriptFooter = options?.bootstrapVersion
     ? `${getBootstrapAssets(options.bootstrapVersion)
         .scriptUrls.map(

@@ -261,3 +261,47 @@ html.dark [data-testid="custom-styles-css-textarea"] {
   color: transparent;
   caret-color: #f8fafc;
 }
+
+/* Predefined entrance CSS animation presets for canvas preview & Tailwind classes */
+@keyframes studioFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes studioSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes studioScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-fade-in {
+  animation: studioFadeIn 0.5s ease-out both;
+}
+
+.animate-slide-up {
+  animation: studioSlideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-scale-in {
+  animation: studioScaleIn 0.35s ease-out both;
+}

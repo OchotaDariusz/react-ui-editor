@@ -47,6 +47,7 @@ export interface EditorNode {
   variant?: string;
   content?: string;
   hidden?: boolean;
+  locked?: boolean;
   parentId: string | null;
   props: NodeProps;
   themeOverrides?: Record<string, string>;
@@ -69,6 +70,7 @@ export interface HistoryState {
 export type ViewportMode = 'desktop' | 'tablet' | 'mobile';
 export type LeftTab =
   | 'components'
+  | 'library'
   | 'icons'
   | 'templates'
   | 'saved'
@@ -94,6 +96,7 @@ export interface NodeBlueprint {
   variant?: string;
   content?: string;
   hidden?: boolean;
+  locked?: boolean;
   props: NodeProps;
   themeOverrides?: Record<string, string>;
   customStyleCss?: string;
@@ -188,6 +191,8 @@ export interface ThemePreset {
 
 export type ThemeMode = 'light' | 'dark';
 
+export type TargetFramework = 'react' | 'html5';
+
 export interface SavedProjectRecord {
   id: string;
   name: string;
@@ -203,6 +208,7 @@ export interface SavedProjectRecord {
   bootstrapVersion: BootstrapVersion;
   enableMd2: boolean;
   enableMd3: boolean;
+  targetFramework?: TargetFramework;
 }
 
 export const DND_ITEM_TYPE = 'CANVAS_NODE' as const;

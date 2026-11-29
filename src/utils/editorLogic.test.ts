@@ -16,6 +16,18 @@ import {
   toggleTailwindGroup,
   updateNodeInTree,
 } from './editorLogic';
+import {
+  alignSelectedNodesInTree,
+  centerSelectedNodesInTree,
+  clearSelectedNodesAlignmentInTree,
+  detectActiveDistributeMode,
+  distributeSpaceInTree,
+  filterUnlockedSelectionIds,
+  getMultiAlignmentSummary,
+  isNodeLockedInTree,
+  resolveDistributeTarget,
+  toggleNodeLockInTree,
+} from './alignAndLock';
 
 const makeIdFactory = () => {
   let counter = 0;
@@ -2615,5 +2627,543 @@ test('projectStorage saves, updates, renames, deletes, and serializes/parses pro
   assert.equal(buildProjectFileName('Łódź Studio v2!'), 'lodz-studio-v2.ui-project.json');
   assert.equal(parseImportedProjectJson('{"bad": true}'), null);
 });
+
+test('groupNodesIntoContainer wraps single or multiple selected nodes preserving order and parent layout classes', async () => {
+  const { groupNodesIntoContainer } = await import('./editorLogic.ts');
+
+  // Cannot group root alone
+  const rootAttempt = groupNodesIntoContainer(INITIAL_NODES, ['root'], () => 'grp_0');
+  assert.equal(rootAttempt.containerId, null);
+  assert.equal(rootAttempt.nodes, INITIAL_NODES);
+
+  // Single non-root node wraps in place inside hero-1 and inherits hero-1 flex layout
+  const singleRes = groupNodesIntoContainer(
+    INITIAL_NODES,
+    ['heading-1'],
+    () => 'grp_single'
+  );
+  assert.equal(singleRes.containerId, 'grp_single');
+  const grpSingle = singleRes.nodes['grp_single'];
+  assert.equal(grpSingle?.type, 'Container');
+  assert.equal(grpSingle?.parentId, 'hero-1');
+  assert.deepEqual(grpSingle?.children, ['heading-1']);
+  assert.equal(singleRes.nodes['heading-1']?.parentId, 'grp_single');
+  assert.ok(grpSingle?.props.className?.includes('flex'));
+  assert.ok(grpSingle?.props.className?.includes('flex-col'));
+  assert.deepEqual(singleRes.nodes['hero-1']?.children, [
+    'badge-1',
+    'grp_single',
+    'text-1',
+    'btn-1',
+  ]);
+
+  // Multi-select passed out of order preserves original DOM order & places container at first selected index
+  const multiRes = groupNodesIntoContainer(
+    INITIAL_NODES,
+    ['btn-1', 'heading-1'],
+    () => 'grp_multi'
+  );
+  assert.equal(multiRes.containerId, 'grp_multi');
+  assert.deepEqual(multiRes.nodes['grp_multi']?.children, ['heading-1', 'btn-1']);
+  assert.deepEqual(multiRes.nodes['hero-1']?.children, [
+    'badge-1',
+    'grp_multi',
+    'text-1',
+  ]);
+  assert.equal(multiRes.nodes['heading-1']?.parentId, 'grp_multi');
+  assert.equal(multiRes.nodes['btn-1']?.parentId, 'grp_multi');
+
+  // Selecting both ancestor (hero-1) and descendant (heading-1) only groups ancestor, leaving subtree intact
+  const nestedRes = groupNodesIntoContainer(
+    INITIAL_NODES,
+    ['hero-1', 'heading-1'],
+    () => 'grp_nested'
+  );
+  assert.equal(nestedRes.containerId, 'grp_nested');
+  assert.deepEqual(nestedRes.nodes['grp_nested']?.children, ['hero-1']);
+  assert.equal(nestedRes.nodes['heading-1']?.parentId, 'hero-1');
+});
+
+test('TargetFramework persists in project records and generateHtmlExport emits semantic HTML5 landmarks when enabled', async () => {
+  const { generateHtmlExport } = await import('./exportFormats.ts');
+  const {
+    parseImportedProjectJson,
+    serializeProjectToFileContent,
+    upsertSavedProject,
+  } = await import('./projectStorage.ts');
+  const { DEFAULT_THEME_VARS } = await import('../constants/editorDefaults.ts');
+
+  const semanticHtml = generateHtmlExport(INITIAL_NODES, DEFAULT_THEME_VARS, undefined, {
+    semanticHtml5: true,
+  });
+  assert.ok(semanticHtml.includes('<main class='));
+  assert.ok(semanticHtml.includes('</main>'));
+  assert.ok(semanticHtml.includes('<header class='));
+  assert.ok(semanticHtml.includes('<h1 class='));
+  assert.ok(semanticHtml.includes('</h1>'));
+
+  // Default export without semanticHtml5 stays backward-compatible with div/h2
+  const classicHtml = generateHtmlExport(INITIAL_NODES, DEFAULT_THEME_VARS);
+  assert.ok(!classicHtml.includes('<main class='));
+  assert.ok(classicHtml.includes('<h2 class='));
+
+  // TargetFramework round-trips through SavedProjectRecord serialization
+  const { saved } = upsertSavedProject([], {
+    name: 'HTML5 Site',
+    nodes: INITIAL_NODES,
+    themeVars: DEFAULT_THEME_VARS,
+    seoMeta: { title: 'HTML5 Site', description: '', canonicalUrl: '' },
+    sharedThemeCss: '',
+    tailwindVersion: 'v4',
+    bootstrapVersion: '5.2.3',
+    enableMd2: false,
+    enableMd3: false,
+    targetFramework: 'html5',
+    now: 1700000020000,
+  });
+  assert.equal(saved.targetFramework, 'html5');
+  const reparsed = parseImportedProjectJson(serializeProjectToFileContent(saved));
+  assert.equal(reparsed?.targetFramework, 'html5');
+});
+
+test('smartGuides computes parent and sibling alignment snapping for drag and resize and updates Tailwind size tokens', async () => {
+  const {
+    applySizeClassesToClassName,
+    computeDragSmartGuides,
+    computeResizeSmartGuides,
+  } = await import('./smartGuides.ts');
+
+  const parentRect = { left: 0, top: 0, width: 600, height: 400 };
+  const siblingRects = [
+    { id: 'sib-1', left: 100, top: 60, width: 200, height: 80 },
+  ];
+
+  // Drag near parent horizontal center (centerX = 300): box width 100 -> left 253 has centerX 303 (delta -3)
+  const dragCenter = computeDragSmartGuides(
+    { left: 253, top: 180, width: 100, height: 40 },
+    parentRect,
+    siblingRects,
+    6
+  );
+  assert.equal(dragCenter.snappedX, true);
+  assert.equal(dragCenter.snappedRect.left, 250);
+  assert.ok(
+    dragCenter.guides.some(
+      (g) => g.orientation === 'vertical' && g.source === 'parent' && g.kind === 'center'
+    )
+  );
+
+  // Drag near sibling left (100) and top (60)
+  const dragSibling = computeDragSmartGuides(
+    { left: 104, top: 57, width: 120, height: 50 },
+    parentRect,
+    siblingRects,
+    6
+  );
+  assert.equal(dragSibling.snappedX, true);
+  assert.equal(dragSibling.snappedY, true);
+  assert.equal(dragSibling.snappedRect.left, 100);
+  assert.equal(dragSibling.snappedRect.top, 60);
+  assert.ok(dragSibling.guides.some((g) => g.source === 'sibling' && g.orientation === 'vertical'));
+  assert.ok(dragSibling.guides.some((g) => g.source === 'sibling' && g.orientation === 'horizontal'));
+
+  // Resize right edge ('e') near sibling right edge (100 + 200 = 300)
+  const resizeE = computeResizeSmartGuides(
+    { left: 100, top: 160, width: 196, height: 50 },
+    'e',
+    parentRect,
+    siblingRects,
+    6
+  );
+  assert.equal(resizeE.snappedX, true);
+  assert.equal(resizeE.snappedRect.width, 200);
+  assert.ok(resizeE.guides.some((g) => g.orientation === 'vertical' && g.position === 300));
+
+  // Resize corner ('se') snapping to parent bottom (400) and sibling right (300)
+  const resizeSE = computeResizeSmartGuides(
+    { left: 100, top: 200, width: 203, height: 196 },
+    'se',
+    parentRect,
+    siblingRects,
+    6
+  );
+  assert.equal(resizeSE.snappedX, true);
+  assert.equal(resizeSE.snappedY, true);
+  assert.equal(resizeSE.snappedRect.width, 200);
+  assert.equal(resizeSE.snappedRect.height, 200);
+
+  // Tailwind size class updater replaces existing w-*/h-* cleanly while preserving other utilities
+  const updatedCls = applySizeClassesToClassName(
+    'p-4 bg-white w-full h-32 rounded-xl border',
+    320,
+    180
+  );
+  assert.equal(updatedCls, 'p-4 bg-white rounded-xl border w-[320px] h-[180px]');
+  const widthOnlyCls = applySizeClassesToClassName(updatedCls, 240, null);
+  assert.equal(widthOnlyCls, 'p-4 bg-white rounded-xl border h-[180px] w-[240px]');
+
+  // Runtime arbitrary size CSS generator emits valid deduplicated rules for w-[Npx] / h-[Npx]
+  const { buildArbitrarySizeCssRules } = await import('./smartGuides.ts');
+  const sizeCss = buildArbitrarySizeCssRules({
+    a: { props: { className: 'px-4 w-[216px] h-[44px]' } },
+    b: { props: { className: 'w-[216px] bg-blue-600' } },
+  });
+  assert.ok(sizeCss.includes('.w-\\[216px\\] { width: 216px !important; }'));
+  assert.ok(sizeCss.includes('.h-\\[44px\\] { height: 44px !important; }'));
+  assert.equal(sizeCss.split('\n').length, 2);
+});
+
+test('Element Metadata normalizes data-*/ARIA attributes, updates tree immutably, and exports into JSX and HTML', async () => {
+  const {
+    normalizeMetadataAttrName,
+    setNodeHtmlAttrInTree,
+    removeNodeHtmlAttrInTree,
+    getSafeDomMetadataAttrs,
+  } = await import('./elementMetadata.ts');
+  const { generateHtmlExport } = await import('./exportFormats.ts');
+
+  // Name normalization & validation
+  assert.equal(normalizeMetadataAttrName('track id', 'data').name, 'data-track-id');
+  assert.equal(normalizeMetadataAttrName('data-testid', 'data').name, 'data-testid');
+  assert.ok(normalizeMetadataAttrName('data-node-id', 'data').error);
+  assert.ok(normalizeMetadataAttrName('   ', 'data').error);
+  assert.equal(normalizeMetadataAttrName('describedby', 'aria').name, 'aria-describedby');
+  assert.equal(normalizeMetadataAttrName('role', 'aria').name, 'role');
+  assert.ok(normalizeMetadataAttrName('aria-!!!', 'aria').error);
+
+  // Set attributes on btn-1
+  let next = setNodeHtmlAttrInTree(INITIAL_NODES, 'btn-1', 'aria-label', 'Start "Free" Trial');
+  next = setNodeHtmlAttrInTree(next, 'btn-1', 'data-track-id', 'hero-cta');
+  next = setNodeHtmlAttrInTree(next, 'btn-1', 'role', 'button');
+
+  assert.equal(next['btn-1'].htmlAttrs?.['aria-label'], 'Start "Free" Trial');
+  assert.equal(next['btn-1'].htmlAttrs?.['data-track-id'], 'hero-cta');
+  assert.equal(INITIAL_NODES['btn-1'].htmlAttrs, undefined);
+
+  // Live DOM safe attrs helper excludes reserved keys
+  const safeDom = getSafeDomMetadataAttrs({
+    ...next['btn-1'].htmlAttrs,
+    'data-node-id': 'hijack',
+  });
+  assert.equal(safeDom['data-track-id'], 'hero-cta');
+  assert.equal(safeDom['aria-label'], 'Start "Free" Trial');
+  assert.equal(safeDom['data-node-id'], undefined);
+
+  // Exported React JSX (pretty + minified) includes data-* and ARIA attributes
+  const prettyJsx = generateReactJSX(next, undefined, 'pretty');
+  assert.ok(prettyJsx.includes('aria-label="Start &quot;Free&quot; Trial"'));
+  assert.ok(prettyJsx.includes('data-track-id="hero-cta"'));
+  assert.ok(prettyJsx.includes('role="button"'));
+
+  const minJsx = generateReactJSX(next, undefined, 'minified');
+  assert.ok(minJsx.includes('aria-label="Start &quot;Free&quot; Trial"'));
+  assert.ok(minJsx.includes('data-track-id="hero-cta"'));
+
+  // Exported HTML5 includes data-* and ARIA attributes
+  const html = generateHtmlExport(next, [], undefined, { semanticHtml5: true });
+  assert.ok(html.includes('aria-label="Start &quot;Free&quot; Trial"'));
+  assert.ok(html.includes('data-track-id="hero-cta"'));
+  assert.ok(html.includes('role="button"'));
+
+  // Removing attributes cleans up htmlAttrs when empty
+  let cleaned = removeNodeHtmlAttrInTree(next, 'btn-1', 'aria-label');
+  cleaned = removeNodeHtmlAttrInTree(cleaned, 'btn-1', 'data-track-id');
+  cleaned = removeNodeHtmlAttrInTree(cleaned, 'btn-1', 'role');
+  assert.equal(cleaned['btn-1'].htmlAttrs, undefined);
+});
+
+test('Animation presets apply Tailwind transition/animation classes cleanly and emit used keyframes in HTML export', async () => {
+  const {
+    ANIMATION_PRESETS,
+    applyAnimationPresetToClassName,
+    detectActiveAnimationPresetId,
+    buildUsedAnimationKeyframesCss,
+  } = await import('./elementMetadata.ts');
+  const { generateHtmlExport } = await import('./exportFormats.ts');
+
+  assert.ok(ANIMATION_PRESETS.some((p) => p.id === 'scale-on-hover'));
+  assert.ok(ANIMATION_PRESETS.some((p) => p.id === 'fade-in'));
+
+  const base = 'px-5 py-2.5 bg-blue-600 text-white rounded-lg';
+  const scaled = applyAnimationPresetToClassName(base, 'scale-on-hover');
+  assert.equal(
+    scaled,
+    'px-5 py-2.5 bg-blue-600 text-white rounded-lg transition-transform duration-200 ease-out hover:scale-105'
+  );
+  assert.equal(detectActiveAnimationPresetId(scaled), 'scale-on-hover');
+
+  // Switching to fade-in replaces prior transition/hover tokens without touching base styles
+  const faded = applyAnimationPresetToClassName(scaled, 'fade-in');
+  assert.equal(faded, 'px-5 py-2.5 bg-blue-600 text-white rounded-lg animate-fade-in');
+  assert.equal(detectActiveAnimationPresetId(faded), 'fade-in');
+
+  // Clearing preset removes all animation/transition tokens
+  const cleared = applyAnimationPresetToClassName(faded, null);
+  assert.equal(cleared, base);
+  assert.equal(detectActiveAnimationPresetId(cleared), null);
+
+  // Used keyframes CSS is injected into standalone HTML export only when used
+  assert.equal(buildUsedAnimationKeyframesCss(INITIAL_NODES), '');
+  const withFadeNode = {
+    ...INITIAL_NODES,
+    'btn-1': {
+      ...INITIAL_NODES['btn-1'],
+      props: {
+        ...INITIAL_NODES['btn-1'].props,
+        className: faded,
+      },
+    },
+  };
+  const keyframeCss = buildUsedAnimationKeyframesCss(withFadeNode);
+  assert.ok(keyframeCss.includes('@keyframes studioFadeIn'));
+  assert.ok(keyframeCss.includes('.animate-fade-in'));
+  const exportedHtml = generateHtmlExport(withFadeNode);
+  assert.ok(exportedHtml.includes('@keyframes studioFadeIn'));
+});
+
+test('UI Library filters components, describes target accurately, and inserts cleanly at selected container or leaf node', async () => {
+  const {
+    UI_LIBRARY_COMPONENTS,
+    countBlueprintNodes,
+    describeLibraryInsertTarget,
+    filterLibraryComponents,
+    insertLibraryComponentAtSelection,
+  } = await import('./uiLibrary.ts');
+  const { generateHtmlExport } = await import('./exportFormats.ts');
+
+  assert.ok(UI_LIBRARY_COMPONENTS.length >= 8);
+
+  // Category & query filtering
+  const formItems = filterLibraryComponents(UI_LIBRARY_COMPONENTS, 'forms', '');
+  assert.ok(formItems.length >= 2);
+  assert.ok(formItems.every((item) => item.category === 'forms'));
+
+  const kpiMatches = filterLibraryComponents(UI_LIBRARY_COMPONENTS, 'all', 'kpi');
+  assert.ok(kpiMatches.some((item) => item.id === 'lib-metric-card'));
+  assert.ok(kpiMatches.some((item) => item.id === 'lib-kpi-strip'));
+
+  const diacriticMatch = filterLibraryComponents(
+    UI_LIBRARY_COMPONENTS,
+    'all',
+    'sciezka'
+  );
+  assert.ok(diacriticMatch.some((item) => item.id === 'lib-breadcrumbs'));
+
+  // Target description for container vs leaf node
+  const heroTarget = describeLibraryInsertTarget(INITIAL_NODES, 'hero-1');
+  assert.equal(heroTarget.mode, 'inside');
+  assert.equal(heroTarget.parentId, 'hero-1');
+
+  const titleTarget = describeLibraryInsertTarget(INITIAL_NODES, 'heading-1');
+  assert.equal(titleTarget.mode, 'after');
+  assert.equal(titleTarget.parentId, 'hero-1');
+  assert.equal(titleTarget.anchorId, 'heading-1');
+
+  // Insert inside a selected Container
+  let seq = 1;
+  const navbarItem = UI_LIBRARY_COMPONENTS.find((i) => i.id === 'lib-navbar')!;
+  const beforeHeroLen = INITIAL_NODES['hero-1'].children.length;
+  const insideRes = insertLibraryComponentAtSelection(
+    INITIAL_NODES,
+    'hero-1',
+    navbarItem.blueprint,
+    () => `lib_${seq++}`
+  );
+  assert.ok(insideRes.createdId);
+  assert.equal(INITIAL_NODES['hero-1'].children.length, beforeHeroLen); // immutable
+  assert.equal(
+    insideRes.nodes['hero-1'].children[
+      insideRes.nodes['hero-1'].children.length - 1
+    ],
+    insideRes.createdId
+  );
+  assert.equal(insideRes.nodes[insideRes.createdId!].parentId, 'hero-1');
+  assert.equal(
+    insideRes.nodes[insideRes.createdId!].htmlAttrs?.role,
+    'navigation'
+  );
+  assert.equal(
+    Object.keys(insideRes.nodes).length - Object.keys(INITIAL_NODES).length,
+    countBlueprintNodes(navbarItem.blueprint)
+  );
+
+  // Insert immediately after a selected leaf node inside its parent
+  const alertItem = UI_LIBRARY_COMPONENTS.find((i) => i.id === 'lib-info-alert')!;
+  const afterLeafRes = insertLibraryComponentAtSelection(
+    INITIAL_NODES,
+    'heading-1',
+    alertItem.blueprint,
+    () => `leaf_${seq++}`
+  );
+  assert.ok(afterLeafRes.createdId);
+  const heroChildren = afterLeafRes.nodes['hero-1'].children;
+  const titleIdx = heroChildren.indexOf('heading-1');
+  assert.equal(heroChildren[titleIdx + 1], afterLeafRes.createdId);
+  assert.equal(afterLeafRes.nodes[afterLeafRes.createdId!].parentId, 'hero-1');
+
+  // Inserted component exports cleanly to both React JSX and HTML5
+  const jsx = generateReactJSX(afterLeafRes.nodes);
+  assert.ok(jsx.includes('Dostępna nowa wersja systemu'));
+  assert.ok(jsx.includes('role="status"'));
+  const html = generateHtmlExport(afterLeafRes.nodes);
+  assert.ok(html.includes('Dostępna nowa wersja systemu'));
+  assert.ok(html.includes('role="status"'));
+});
+
+test('alignSelectedNodesInTree, centerSelectedNodesInTree, clearSelectedNodesAlignmentInTree, and distributeSpaceInTree handle single and multi-select alignment & distribution', () => {
+  // Single node horizontal & vertical alignment inside flex-col hero-1
+  const rightAligned = alignSelectedNodesInTree(
+    INITIAL_NODES,
+    ['btn-1'],
+    'horizontal',
+    'right'
+  );
+  assert.ok((rightAligned['btn-1'].props.className || '').includes('self-end'));
+  assert.equal(
+    (INITIAL_NODES['btn-1'].props.className || '').includes('self-end'),
+    false
+  );
+
+  const midRightAligned = alignSelectedNodesInTree(
+    rightAligned,
+    ['btn-1'],
+    'vertical',
+    'middle'
+  );
+  assert.ok((midRightAligned['btn-1'].props.className || '').includes('my-auto'));
+
+  const singleSummary = getMultiAlignmentSummary(midRightAligned, ['btn-1']);
+  assert.equal(singleSummary.canAlign, true);
+  assert.equal(singleSummary.horizontal, 'right');
+  assert.equal(singleSummary.vertical, 'middle');
+  assert.equal(singleSummary.hasAnyAlignment, true);
+
+  // Multi-select alignment applies to all selected siblings
+  const multiCentered = alignSelectedNodesInTree(
+    INITIAL_NODES,
+    ['heading-1', 'btn-1'],
+    'horizontal',
+    'center'
+  );
+  assert.ok(
+    (multiCentered['heading-1'].props.className || '').includes('self-center')
+  );
+  assert.ok(
+    (multiCentered['btn-1'].props.className || '').includes('self-center')
+  );
+
+  const multiSummary = getMultiAlignmentSummary(multiCentered, [
+    'heading-1',
+    'btn-1',
+  ]);
+  assert.equal(multiSummary.canAlign, true);
+  assert.equal(multiSummary.horizontal, 'center');
+  assert.equal(multiSummary.alignableIds.length, 2);
+
+  // Center both axes & clear alignment
+  const centeredBoth = centerSelectedNodesInTree(INITIAL_NODES, [
+    'heading-1',
+    'btn-1',
+  ]);
+  assert.ok((centeredBoth['btn-1'].props.className || '').includes('self-center'));
+  assert.ok((centeredBoth['btn-1'].props.className || '').includes('my-auto'));
+
+  const cleared = clearSelectedNodesAlignmentInTree(centeredBoth, [
+    'heading-1',
+    'btn-1',
+  ]);
+  assert.equal(
+    getMultiAlignmentSummary(cleared, ['heading-1', 'btn-1']).hasAnyAlignment,
+    false
+  );
+
+  // Distribute Space target resolution for single child, container, and multi-select siblings
+  const distTarget = resolveDistributeTarget(INITIAL_NODES, ['btn-1']);
+  assert.ok(distTarget);
+  assert.equal(distTarget.containerId, 'hero-1');
+  assert.equal(distTarget.childCount, 4);
+
+  const distMultiTarget = resolveDistributeTarget(INITIAL_NODES, [
+    'heading-1',
+    'btn-1',
+  ]);
+  assert.ok(distMultiTarget);
+  assert.equal(distMultiTarget.containerId, 'hero-1');
+  assert.equal(distMultiTarget.isMultiSelectScope, true);
+
+  // Distribute horizontal sets flex-row + justify-between
+  const distH = distributeSpaceInTree(INITIAL_NODES, ['btn-1'], 'horizontal');
+  const heroH = distH['hero-1'].props.className || '';
+  assert.ok(heroH.includes('flex-row'));
+  assert.ok(heroH.includes('justify-between'));
+  assert.equal(detectActiveDistributeMode(heroH), 'horizontal');
+
+  // Distribute vertical sets flex-col + justify-between + min-h fallback
+  const distV = distributeSpaceInTree(distH, ['btn-1'], 'vertical');
+  const heroV = distV['hero-1'].props.className || '';
+  assert.ok(heroV.includes('flex-col'));
+  assert.ok(heroV.includes('justify-between'));
+  assert.equal(detectActiveDistributeMode(heroV), 'vertical');
+
+  // Distribute evenly sets justify-evenly
+  const distE = distributeSpaceInTree(distV, ['heading-1', 'btn-1'], 'evenly');
+  const heroE = distE['hero-1'].props.className || '';
+  assert.ok(heroE.includes('justify-evenly'));
+  assert.equal(detectActiveDistributeMode(heroE), 'evenly');
+
+  // Clear distribution removes justify-evenly
+  const distCleared = distributeSpaceInTree(distE, ['btn-1'], 'clear');
+  assert.equal(
+    detectActiveDistributeMode(distCleared['hero-1'].props.className || ''),
+    ''
+  );
+});
+
+test('toggleNodeLockInTree, isNodeLockedInTree, and filterUnlockedSelectionIds enforce cascading lock protection', () => {
+  // Root cannot be locked
+  const afterRootAttempt = toggleNodeLockInTree(INITIAL_NODES, 'root');
+  assert.equal(afterRootAttempt, INITIAL_NODES);
+  assert.equal(isNodeLockedInTree(afterRootAttempt, 'root'), false);
+
+  // Locking a leaf node marks only that node locked and excludes it from alignment & selection
+  const lockedBtn = toggleNodeLockInTree(INITIAL_NODES, 'btn-1');
+  assert.equal(lockedBtn['btn-1'].locked, true);
+  assert.equal(isNodeLockedInTree(lockedBtn, 'btn-1'), true);
+  assert.equal(isNodeLockedInTree(lockedBtn, 'heading-1'), false);
+  assert.deepEqual(filterUnlockedSelectionIds(lockedBtn, ['btn-1']), ['root']);
+  assert.deepEqual(
+    filterUnlockedSelectionIds(lockedBtn, ['heading-1', 'btn-1']),
+    ['heading-1']
+  );
+
+  // Alignment skips locked nodes
+  const attemptAlignLocked = alignSelectedNodesInTree(
+    lockedBtn,
+    ['btn-1'],
+    'horizontal',
+    'right'
+  );
+  assert.equal(attemptAlignLocked, lockedBtn);
+
+  // Locking a container cascades lock state to all descendants
+  const lockedHero = toggleNodeLockInTree(INITIAL_NODES, 'hero-1');
+  assert.equal(isNodeLockedInTree(lockedHero, 'hero-1'), true);
+  assert.equal(isNodeLockedInTree(lockedHero, 'heading-1'), true);
+  assert.equal(isNodeLockedInTree(lockedHero, 'btn-1'), true);
+  assert.deepEqual(
+    filterUnlockedSelectionIds(lockedHero, ['heading-1', 'btn-1']),
+    ['root']
+  );
+  // Locked container cannot be distributed
+  assert.equal(resolveDistributeTarget(lockedHero, ['hero-1']), null);
+
+  // Toggling again unlocks the container and restores descendants
+  const unlockedHero = toggleNodeLockInTree(lockedHero, 'hero-1');
+  assert.equal(unlockedHero['hero-1'].locked, undefined);
+  assert.equal(isNodeLockedInTree(unlockedHero, 'hero-1'), false);
+  assert.equal(isNodeLockedInTree(unlockedHero, 'btn-1'), false);
+});
+
+
 
 

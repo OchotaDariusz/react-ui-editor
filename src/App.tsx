@@ -13,6 +13,7 @@ import { LeftSidebar } from './components/LeftSidebar';
 import { MuiReactPagePreview } from './components/MaterialNodeRenderer';
 import { ProjectLibraryModal } from './components/ProjectLibraryModal';
 import { ResponsivePreview } from './components/ResponsivePreview';
+import { SmartGuidesOverlay } from './components/SmartGuidesOverlay';
 import { WebpageImportModal } from './components/WebpageImportModal';
 import {
   ASSETS_STORAGE_KEY,
@@ -49,6 +50,7 @@ import type {
   SavedProjectRecord,
   SeoMetadata,
   TailwindVersion,
+  TargetFramework,
   ThemeMode,
   ThemeVarCategory,
   ThemeVariable,
@@ -72,6 +74,7 @@ import {
   generateReactJSX,
   getParentNodeId,
   getZoomScaleClass,
+  groupNodesIntoContainer,
   insertAssetAtTarget,
   insertAssetIntoTree,
   insertBlueprintAtTarget,
@@ -144,15 +147,34 @@ import {
   deleteSavedProject,
   loadActiveProjectId,
   loadSavedProjectsFromStorage,
+  loadSavedTargetFramework,
   loadSavedThemeMode,
   parseImportedProjectJson,
   persistActiveProjectId,
   persistSavedProjectsToStorage,
+  persistTargetFramework,
   persistThemeMode,
   renameSavedProject,
   serializeProjectToFileContent,
   upsertSavedProject,
 } from './utils/projectStorage';
+import {
+  buildArbitrarySizeCssRules,
+  type ActiveSmartGuidesState,
+} from './utils/smartGuides';
+import {
+  removeNodeHtmlAttrInTree,
+  setNodeHtmlAttrInTree,
+} from './utils/elementMetadata';
+import {
+  insertLibraryComponentAtSelection,
+  type UiLibraryComponent,
+} from './utils/uiLibrary';
+import {
+  filterUnlockedSelectionIds,
+  isNodeLockedInTree,
+  toggleNodeLockInTree,
+} from './utils/alignAndLock';
 
 function loadInitialHistory(): HistoryState {
   try {
@@ -342,8 +364,14 @@ export default function App() {
   >('canvas');
   const [responsivePreview, setResponsivePreview] = useState<boolean>(false);
   const [showCode, setShowCode] = useState<boolean>(false);
-  const [codeExportFormat, setCodeExportFormat] =
-    useState<CodePreviewFormat>('react');
+  const [targetFramework, setTargetFramework] = useState<TargetFramework>(
+    loadSavedTargetFramework
+  );
+  const [codeExportFormat, setCodeExportFormat] = useState<CodePreviewFormat>(
+    () => (loadSavedTargetFramework() === 'html5' ? 'html' : 'react')
+  );
+  const [activeSmartGuides, setActiveSmartGuides] =
+    useState<ActiveSmartGuidesState | null>(null);
   const [isJsxPrettier, setIsJsxPrettier] = useState<boolean>(true);
   const [copied, setCopied] = useState<boolean>(false);
   const [copiedJson, setCopiedJson] = useState<boolean>(false);
@@ -599,6 +627,10 @@ export default function App() {
     persistActiveProjectId(activeProjectId);
   }, [activeProjectId]);
 
+  useEffect(() => {
+    persistTargetFramework(targetFramework);
+  }, [targetFramework]);
+
   const commitNodes = useCallback(
     (updater: NodesMap | ((curr: NodesMap) => NodesMap)) => {
       setHistory((curr) => {
@@ -656,6 +688,7 @@ export default function App() {
 
   const handleSelectNode = useCallback(
     (id: string, additive = false) => {
+      if (id !== 'root' && isNodeLockedInTree(nodes, id)) return;
       setSelectedIds((prev) =>
         toggleMultiSelection(prev, id, additive || multiSelectMode, nodes)
       );
@@ -668,6 +701,17 @@ export default function App() {
       commitNodes((prev) => toggleNodeVisibilityInTree(prev, id));
     },
     [commitNodes]
+  );
+
+  const handleToggleNodeLock = useCallback(
+    (id: string) => {
+      if (id === 'root' || !nodes[id]) return;
+      const nextNodes = toggleNodeLockInTree(nodes, id);
+      if (nextNodes === nodes) return;
+      commitNodes(nextNodes);
+      setSelectedIds((prev) => filterUnlockedSelectionIds(nextNodes, prev));
+    },
+    [nodes, commitNodes]
   );
 
   const matchingSearchIds = useMemo(() => {
@@ -856,6 +900,21 @@ export default function App() {
   const handleInsertPageTemplate = useCallback(
     (blueprint: TemplateBlueprintNode) => {
       const result = insertPageTemplateIntoTree(nodes, selectedId, blueprint);
+      if (!result.createdId) return;
+      commitNodes(result.nodes);
+      setSelectedIds([result.createdId]);
+      recordComponentHistory(result.nodes, result.createdId, 'added');
+    },
+    [nodes, selectedId, commitNodes, recordComponentHistory]
+  );
+
+  const handleInsertLibraryComponent = useCallback(
+    (item: UiLibraryComponent) => {
+      const result = insertLibraryComponentAtSelection(
+        nodes,
+        selectedId,
+        item.blueprint
+      );
       if (!result.createdId) return;
       commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
@@ -1058,6 +1117,30 @@ export default function App() {
     [nodes, commitNodes]
   );
 
+  const handleSetNodeHtmlAttr = useCallback(
+    (nodeId: string, attrName: string, attrValue: string) => {
+      const nextNodes = setNodeHtmlAttrInTree(nodes, nodeId, attrName, attrValue);
+      if (nextNodes === nodes) return;
+      commitNodes(nextNodes);
+      setComponentHistory((curr) =>
+        refreshAddedComponentHistoryEntry(curr, nextNodes, nodeId)
+      );
+    },
+    [nodes, commitNodes]
+  );
+
+  const handleRemoveNodeHtmlAttr = useCallback(
+    (nodeId: string, attrName: string) => {
+      const nextNodes = removeNodeHtmlAttrInTree(nodes, nodeId, attrName);
+      if (nextNodes === nodes) return;
+      commitNodes(nextNodes);
+      setComponentHistory((curr) =>
+        refreshAddedComponentHistoryEntry(curr, nextNodes, nodeId)
+      );
+    },
+    [nodes, commitNodes]
+  );
+
   const handleSetNodeThemeOverride = useCallback(
     (varName: string, overrideValue: string | null) => {
       const nextNodes = setNodeThemeOverrideInTree(
@@ -1185,12 +1268,18 @@ export default function App() {
 
   const handleMoveNode = useCallback(
     (dragId: string, targetId: string, position: DropPosition) => {
+      if (
+        isNodeLockedInTree(nodes, dragId) ||
+        isNodeLockedInTree(nodes, targetId)
+      ) {
+        return;
+      }
       commitNodes((prev) =>
         moveNodeRelativeToTarget(prev, dragId, targetId, position)
       );
       setSelectedIds([dragId]);
     },
-    [commitNodes]
+    [nodes, commitNodes]
   );
 
   const handleDropNewIcon = useCallback(
@@ -1227,6 +1316,7 @@ export default function App() {
   );
 
   const handleDeleteSelectedNode = useCallback(() => {
+    if (selectedId !== 'root' && isNodeLockedInTree(nodes, selectedId)) return;
     if (selectedId !== 'root' && nodes[selectedId]) {
       recordComponentHistory(nodes, selectedId, 'deleted');
     }
@@ -1237,7 +1327,10 @@ export default function App() {
 
   const handleBulkDeleteNodes = useCallback(() => {
     const deletableIds = selectedIds.filter(
-      (id) => id !== 'root' && Boolean(nodes[id])
+      (id) =>
+        id !== 'root' &&
+        Boolean(nodes[id]) &&
+        !isNodeLockedInTree(nodes, id)
     );
     if (deletableIds.length === 0) return;
 
@@ -1270,6 +1363,109 @@ export default function App() {
       });
     },
     [commitNodes]
+  );
+
+  const handleGroupNodesIntoContainer = useCallback(
+    (targetIds: string[]) => {
+      const result = groupNodesIntoContainer(nodes, targetIds);
+      if (!result.containerId) return;
+      commitNodes(result.nodes);
+      setSelectedIds([result.containerId]);
+      setMultiSelectMode(false);
+    },
+    [nodes, commitNodes]
+  );
+
+  const handleDuplicateNodeById = useCallback(
+    (nodeId: string) => {
+      const result = duplicateNodeInTree(nodes, nodeId);
+      if (!result.createdId) return;
+      commitNodes(result.nodes);
+      setSelectedIds([result.createdId]);
+      recordComponentHistory(result.nodes, result.createdId, 'added');
+    },
+    [nodes, commitNodes, recordComponentHistory]
+  );
+
+  const handleDeleteNodeById = useCallback(
+    (nodeId: string) => {
+      if (
+        nodeId === 'root' ||
+        !nodes[nodeId] ||
+        isNodeLockedInTree(nodes, nodeId)
+      ) {
+        return;
+      }
+      if (selectedIds.length > 1 && selectedIds.includes(nodeId)) {
+        handleBulkDeleteNodes();
+        return;
+      }
+      recordComponentHistory(nodes, nodeId, 'deleted');
+      const result = deleteNodeFromTree(nodes, nodeId);
+      commitNodes(result.nodes);
+      setSelectedIds([result.nextSelectedId]);
+    },
+    [nodes, selectedIds, handleBulkDeleteNodes, recordComponentHistory, commitNodes]
+  );
+
+  const preResizeNodesRef = useRef<NodesMap | null>(null);
+
+  const handleResizeNode = useCallback(
+    (nodeId: string, nextClassName: string, commit: boolean) => {
+      if (isNodeLockedInTree(nodes, nodeId)) return;
+      if (commit) {
+        setHistory((curr) => {
+          const baseBeforeResize = preResizeNodesRef.current ?? curr.present;
+          preResizeNodesRef.current = null;
+          const nextPresent = updateNodeInTree(
+            curr.present,
+            nodeId,
+            'className',
+            nextClassName,
+            true
+          );
+          if (
+            baseBeforeResize[nodeId]?.props?.className ===
+            nextPresent[nodeId]?.props?.className
+          ) {
+            return curr;
+          }
+          setComponentHistory((hist) =>
+            refreshAddedComponentHistoryEntry(hist, nextPresent, nodeId)
+          );
+          return {
+            past: [...curr.past, baseBeforeResize].slice(-40),
+            present: nextPresent,
+            future: [],
+          };
+        });
+      } else {
+        setHistory((curr) => {
+          if (!preResizeNodesRef.current) {
+            preResizeNodesRef.current = curr.present;
+          }
+          return {
+            ...curr,
+            present: updateNodeInTree(
+              curr.present,
+              nodeId,
+              'className',
+              nextClassName,
+              true
+            ),
+          };
+        });
+      }
+    },
+    []
+  );
+
+  const handleChangeTargetFramework = useCallback(
+    (nextFramework: TargetFramework) => {
+      setTargetFramework(nextFramework);
+      setCodeExportFormat(nextFramework === 'html5' ? 'html' : 'react');
+    },
+    []
   );
 
   useEffect(() => {
@@ -1391,8 +1587,9 @@ export default function App() {
       generateHtmlExport(nodes, themeVars, seoMetadata, {
         sharedThemeCss,
         bootstrapVersion,
+        semanticHtml5: targetFramework === 'html5',
       }),
-    [nodes, themeVars, seoMetadata, sharedThemeCss, bootstrapVersion]
+    [nodes, themeVars, seoMetadata, sharedThemeCss, bootstrapVersion, targetFramework]
   );
   const generatedSvg = useMemo(
     () => generateStaticSvgExport(nodes, themeVars, seoMetadata),
@@ -1404,6 +1601,10 @@ export default function App() {
   );
   const arbitraryGridCssRules = useMemo(
     () => buildArbitraryGridCssRules(nodes),
+    [nodes]
+  );
+  const arbitrarySizeCssRules = useMemo(
+    () => buildArbitrarySizeCssRules(nodes),
     [nodes]
   );
   const elementCustomStyleCss = useMemo(
@@ -1525,6 +1726,7 @@ export default function App() {
           bootstrapVersion,
           enableMd2,
           enableMd3,
+          targetFramework,
         });
         setActiveProjectId(saved.id);
         return projects;
@@ -1541,6 +1743,7 @@ export default function App() {
       bootstrapVersion,
       enableMd2,
       enableMd3,
+      targetFramework,
       flashProjectSaved,
     ]
   );
@@ -1567,6 +1770,10 @@ export default function App() {
     setBootstrapVersion(project.bootstrapVersion);
     setEnableMd2(project.enableMd2);
     setEnableMd3(project.enableMd3);
+    const nextFw: TargetFramework =
+      project.targetFramework === 'html5' ? 'html5' : 'react';
+    setTargetFramework(nextFw);
+    setCodeExportFormat(nextFw === 'html5' ? 'html' : 'react');
     setActiveProjectId(project.id);
     setSelectedIds(['root']);
     setMultiSelectMode(false);
@@ -1643,6 +1850,9 @@ export default function App() {
       {arbitraryGridCssRules && (
         <style id="editor-arbitrary-grid-vars">{arbitraryGridCssRules}</style>
       )}
+      {arbitrarySizeCssRules && (
+        <style id="editor-arbitrary-size-vars">{arbitrarySizeCssRules}</style>
+      )}
       <div className="flex h-screen w-full bg-slate-100 font-sans text-slate-900 overflow-hidden">
         {!leftSidebarCollapsed && (
           <LeftSidebar
@@ -1652,6 +1862,7 @@ export default function App() {
             onAddIconNode={handleAddIconNode}
             onAddCardPreset={handleAddCardPreset}
             onInsertPageTemplate={handleInsertPageTemplate}
+            onInsertLibraryComponent={handleInsertLibraryComponent}
             savedComponents={savedComponents}
             onSaveSelectedComponent={handleSaveSelectedComponent}
             onInsertSavedComponent={handleInsertSavedComponent}
@@ -1681,6 +1892,10 @@ export default function App() {
             matchingSearchIds={matchingSearchIds}
             onSelectNode={handleSelectNode}
             onToggleNodeVisibility={handleToggleNodeVisibility}
+            onToggleNodeLock={handleToggleNodeLock}
+            onGroupNodesIntoContainer={handleGroupNodesIntoContainer}
+            onDuplicateNodeById={handleDuplicateNodeById}
+            onDeleteNodeById={handleDeleteNodeById}
           />
         )}
 
@@ -1742,6 +1957,8 @@ export default function App() {
             projectSavedFlash={projectSavedFlash}
             onOpenProjectsModal={() => setProjectsModalOpen(true)}
             onQuickSaveProject={handleQuickSaveProject}
+            targetFramework={targetFramework}
+            onChangeTargetFramework={handleChangeTargetFramework}
           />
 
           {previewMode && !showCode && !responsivePreview && (
@@ -1840,6 +2057,7 @@ export default function App() {
                   svgCode={generatedSvg}
                   activeFormat={codeExportFormat}
                   onChangeFormat={setCodeExportFormat}
+                  targetFramework={targetFramework}
                   isPrettier={isJsxPrettier}
                   onTogglePrettier={() => setIsJsxPrettier((p) => !p)}
                   copied={copied}
@@ -1893,7 +2111,7 @@ export default function App() {
                   data-canvas-artboard="true"
                   data-viewport={viewport}
                   data-zoom={Math.round(zoom * 100)}
-                  className={`${viewportWidthClass} ${getZoomScaleClass(
+                  className={`relative ${viewportWidthClass} ${getZoomScaleClass(
                     zoom
                   )} ${
                     zoom > 1 ? 'origin-top-left' : 'origin-top'
@@ -1916,7 +2134,14 @@ export default function App() {
                     onDropNewIcon={handleDropNewIcon}
                     onDropSavedComponent={handleDropSavedComponent}
                     onDropAsset={handleDropAsset}
+                    canvasViewportRef={canvasViewportRef}
+                    zoom={zoom}
+                    onSmartGuidesChange={setActiveSmartGuides}
+                    onResizeNode={handleResizeNode}
                   />
+                  {!previewMode && (
+                    <SmartGuidesOverlay state={activeSmartGuides} />
+                  )}
                 </div>
               )}
             </div>
@@ -2011,6 +2236,8 @@ export default function App() {
             onChangeSharedThemeCss={setSharedThemeCss}
             onUpdateNodeCustomCss={handleUpdateNodeCustomCss}
             onUpdateNodeMaterialMeta={handleUpdateNodeMaterialMeta}
+            onSetNodeHtmlAttr={handleSetNodeHtmlAttr}
+            onRemoveNodeHtmlAttr={handleRemoveNodeHtmlAttr}
             onInsertBlueprint={handleInsertExternalBlueprint}
           />
         )}

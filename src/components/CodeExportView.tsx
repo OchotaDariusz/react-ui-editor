@@ -1,5 +1,5 @@
 import { Check, Code, Copy, Download, FileDown, Sparkles } from 'lucide-react';
-import type { ExportFormat } from '../types/editor';
+import type { ExportFormat, TargetFramework } from '../types/editor';
 import type { CodePreviewFormat } from '../utils/exportFormats';
 
 interface CodeExportViewProps {
@@ -8,6 +8,7 @@ interface CodeExportViewProps {
   svgCode: string;
   activeFormat: CodePreviewFormat;
   onChangeFormat: (format: CodePreviewFormat) => void;
+  targetFramework: TargetFramework;
   isPrettier: boolean;
   onTogglePrettier: () => void;
   copied: boolean;
@@ -16,22 +17,13 @@ interface CodeExportViewProps {
   isExportingPdf: boolean;
 }
 
-const FORMAT_TABS: Array<{
-  id: CodePreviewFormat;
-  label: string;
-  fileName: string;
-}> = [
-  { id: 'react', label: 'React (JSX)', fileName: 'GeneratedUI.jsx' },
-  { id: 'html', label: 'HTML', fileName: 'index.html' },
-  { id: 'svg', label: 'SVG', fileName: 'design.svg' },
-];
-
 export function CodeExportView({
   reactCode,
   htmlCode,
   svgCode,
   activeFormat,
   onChangeFormat,
+  targetFramework,
   isPrettier,
   onTogglePrettier,
   copied,
@@ -39,8 +31,22 @@ export function CodeExportView({
   onDownloadFormat,
   isExportingPdf,
 }: CodeExportViewProps) {
+  const formatTabs: Array<{
+    id: CodePreviewFormat;
+    label: string;
+    fileName: string;
+  }> = [
+    { id: 'react', label: 'React (JSX)', fileName: 'GeneratedUI.jsx' },
+    {
+      id: 'html',
+      label: targetFramework === 'html5' ? 'HTML5' : 'HTML',
+      fileName: 'index.html',
+    },
+    { id: 'svg', label: 'SVG', fileName: 'design.svg' },
+  ];
+
   const activeTab =
-    FORMAT_TABS.find((t) => t.id === activeFormat) || FORMAT_TABS[0];
+    formatTabs.find((t) => t.id === activeFormat) || formatTabs[0];
 
   const displayedCode =
     activeFormat === 'html'
@@ -57,10 +63,20 @@ export function CodeExportView({
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex flex-wrap justify-between items-center gap-3 mb-4 pb-3 border-b border-slate-800">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-slate-100 text-sm font-semibold">
             <Code className="w-4 h-4 text-blue-400" />
             <span>{activeTab.fileName}</span>
+            <span
+              data-testid="code-export-framework-badge"
+              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                targetFramework === 'html5'
+                  ? 'bg-orange-500/15 border-orange-400/40 text-orange-300'
+                  : 'bg-blue-500/15 border-blue-400/40 text-blue-300'
+              }`}
+            >
+              {targetFramework === 'html5' ? 'HTML5 Semantyczny' : 'React JSX'}
+            </span>
           </div>
 
           <div
@@ -68,7 +84,7 @@ export function CodeExportView({
             aria-label="Format kodu eksportu"
             className="flex items-center bg-slate-900 p-0.5 rounded-lg border border-slate-800"
           >
-            {FORMAT_TABS.map((tab) => (
+            {formatTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"

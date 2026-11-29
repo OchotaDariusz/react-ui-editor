@@ -25,6 +25,16 @@ import {
   splitOuterLayoutClasses,
   type DropPosition,
 } from '../utils/editorLogic';
+import {
+  applySizeClassesToClassName,
+  computeDragSmartGuides,
+  computeResizeSmartGuides,
+  type ActiveSmartGuidesState,
+  type RectBox,
+  type ResizeHandleDirection,
+} from '../utils/smartGuides';
+import { getSafeDomMetadataAttrs } from '../utils/elementMetadata';
+import { isNodeLockedInTree } from '../utils/alignAndLock';
 
 interface DragItem {
   id?: string;
@@ -66,6 +76,74 @@ interface CanvasNodeProps {
     targetId: string,
     position: DropPosition
   ) => void;
+  canvasViewportRef?: React.RefObject<HTMLDivElement | null>;
+  zoom?: number;
+  onSmartGuidesChange?: (state: ActiveSmartGuidesState | null) => void;
+  onResizeNode?: (
+    nodeId: string,
+    nextClassName: string,
+    commit: boolean
+  ) => void;
+}
+
+function toViewportRelativeBox(
+  rect: DOMRect,
+  viewportRect: DOMRect,
+  zoom: number,
+  id?: string
+): RectBox {
+  const safeZoom = zoom > 0 ? zoom : 1;
+  return {
+    id,
+    left: (rect.left - viewportRect.left) / safeZoom,
+    top: (rect.top - viewportRect.top) / safeZoom,
+    width: rect.width / safeZoom,
+    height: rect.height / safeZoom,
+  };
+}
+
+function collectContainerAndSiblingBoxes(
+  containerId: string,
+  excludeNodeId: string | undefined,
+  nodes: NodesMap,
+  viewportEl: HTMLDivElement | null,
+  zoom: number
+): { parentBox: RectBox; siblingBoxes: RectBox[] } | null {
+  if (!viewportEl) return null;
+  const viewportRect = viewportEl.getBoundingClientRect();
+  const containerEl = viewportEl.querySelector<HTMLElement>(
+    `[data-node-id="${containerId}"]`
+  );
+  if (!containerEl) return null;
+
+  const parentBox = toViewportRelativeBox(
+    containerEl.getBoundingClientRect(),
+    viewportRect,
+    zoom,
+    containerId
+  );
+
+  const containerNode = nodes[containerId];
+  const siblingBoxes: RectBox[] = [];
+  if (containerNode) {
+    for (const childId of containerNode.children) {
+      if (childId === excludeNodeId) continue;
+      const childEl = viewportEl.querySelector<HTMLElement>(
+        `[data-node-id="${childId}"]`
+      );
+      if (!childEl) continue;
+      siblingBoxes.push(
+        toViewportRelativeBox(
+          childEl.getBoundingClientRect(),
+          viewportRect,
+          zoom,
+          childId
+        )
+      );
+    }
+  }
+
+  return { parentBox, siblingBoxes };
 }
 
 function isHorizontalLayout(parentNode: EditorNode | undefined): boolean {
@@ -125,12 +203,18 @@ export const CanvasNode = memo(function CanvasNode({
   onDropNewIcon,
   onDropSavedComponent,
   onDropAsset,
+  canvasViewportRef,
+  zoom = 1,
+  onSmartGuidesChange,
+  onResizeNode,
 }: CanvasNodeProps) {
   const node = nodes[id];
   const parentNode = node?.parentId ? nodes[node.parentId] : undefined;
+  const isLocked = id !== 'root' && isNodeLockedInTree(nodes, id);
   const elementRef = useRef<HTMLElement | null>(null);
   const [imgError, setImgError] = useState(false);
   const [dropPosition, setDropPosition] = useState<DropPosition | null>(null);
+  const [isResizing, setIsResizing] = useState(false);
 
   const src = node?.props?.src;
   useEffect(() => {
@@ -159,12 +243,23 @@ export const CanvasNode = memo(function CanvasNode({
         parentId: node?.parentId ?? null,
         type: node?.type ?? 'Container',
       }),
-      canDrag: () => !previewMode && id !== 'root',
+      canDrag: () => !previewMode && id !== 'root' && !isResizing && !isLocked,
+      end: () => {
+        onSmartGuidesChange?.(null);
+      },
       collect: (monitor) => ({
         isDragging: monitor.isDragging(),
       }),
     }),
-    [id, node?.parentId, node?.type, previewMode]
+    [
+      id,
+      node?.parentId,
+      node?.type,
+      previewMode,
+      isResizing,
+      isLocked,
+      onSmartGuidesChange,
+    ]
   );
 
   const [{ isOverShallow }, drop] = useDrop<
@@ -182,7 +277,7 @@ export const CanvasNode = memo(function CanvasNode({
         DND_ASSET_TYPE,
       ],
       canDrop: (item, monitor) => {
-        if (previewMode || !node) return false;
+        if (previewMode || !node || isLocked) return false;
         const itemType = monitor.getItemType();
         if (itemType === DND_NEW_COMPONENT_TYPE) {
           return Boolean(item.newComponentType);
@@ -204,7 +299,7 @@ export const CanvasNode = memo(function CanvasNode({
         return true;
       },
       hover: (item, monitor) => {
-        if (!monitor.isOver({ shallow: true }) || !node) {
+        if (!monitor.isOver({ shallow: true }) || !node || isLocked) {
           setDropPosition(null);
           return;
         }
@@ -225,16 +320,79 @@ export const CanvasNode = memo(function CanvasNode({
         const el = elementRef.current;
         if (!el) return;
         const rect = el.getBoundingClientRect();
-        const pos = computeDropPosition(
-          monitor.getClientOffset(),
-          rect,
-          node,
-          parentNode
-        );
+        const clientOffset = monitor.getClientOffset();
+        const pos = computeDropPosition(clientOffset, rect, node, parentNode);
         setDropPosition((curr) => (curr === pos ? curr : pos));
+
+        // Emit smart snapping alignment guides relative to parent container & sibling nodes
+        if (onSmartGuidesChange && canvasViewportRef?.current && clientOffset) {
+          const viewportEl = canvasViewportRef.current;
+          const viewportRect = viewportEl.getBoundingClientRect();
+          const safeZoom = zoom > 0 ? zoom : 1;
+          const alignmentContainerId =
+            pos === 'inside' && isContainerNodeType(node.type)
+              ? id
+              : node.parentId || 'root';
+          const boxes = collectContainerAndSiblingBoxes(
+            alignmentContainerId,
+            item.id,
+            nodes,
+            viewportEl,
+            safeZoom
+          );
+          if (boxes) {
+            const draggedEl = item.id
+              ? viewportEl.querySelector<HTMLElement>(`[data-node-id="${item.id}"]`)
+              : null;
+            const dragW = draggedEl
+              ? draggedEl.getBoundingClientRect().width / safeZoom
+              : Math.min(rect.width / safeZoom, 180);
+            const dragH = draggedEl
+              ? draggedEl.getBoundingClientRect().height / safeZoom
+              : Math.min(rect.height / safeZoom, 48);
+            const pointerX = (clientOffset.x - viewportRect.left) / safeZoom;
+            const pointerY = (clientOffset.y - viewportRect.top) / safeZoom;
+            const targetBox = toViewportRelativeBox(rect, viewportRect, safeZoom, id);
+
+            // Virtual dragged box aligned to pointer, plus fallback to target slot alignment
+            const virtualDragBox: RectBox = {
+              left: pointerX - dragW / 2,
+              top: pointerY - dragH / 2,
+              width: dragW,
+              height: dragH,
+            };
+            const snapResult = computeDragSmartGuides(
+              virtualDragBox,
+              boxes.parentBox,
+              boxes.siblingBoxes,
+              12
+            );
+
+            if (snapResult.guides.length > 0) {
+              onSmartGuidesChange({
+                guides: snapResult.guides,
+                activeBox: snapResult.snappedRect,
+                mode: 'drag',
+              });
+            } else {
+              // Show alignment guides for hovered target relative to its parent & siblings
+              const targetGuides = computeDragSmartGuides(
+                targetBox,
+                boxes.parentBox,
+                boxes.siblingBoxes.filter((s) => s.id !== id),
+                8
+              );
+              onSmartGuidesChange({
+                guides: targetGuides.guides,
+                activeBox: targetBox,
+                mode: 'drag',
+              });
+            }
+          }
+        }
       },
       drop: (item, monitor) => {
-        if (monitor.didDrop() || !node) return;
+        if (monitor.didDrop() || !node || isLocked) return;
         const itemType = monitor.getItemType();
         const isNewComponent = itemType === DND_NEW_COMPONENT_TYPE;
         const isCardPreset = itemType === DND_NEW_CARD_PRESET_TYPE;
@@ -263,6 +421,7 @@ export const CanvasNode = memo(function CanvasNode({
           : dropPosition || (isContainerNodeType(node.type) ? 'inside' : 'after');
 
         setDropPosition(null);
+        onSmartGuidesChange?.(null);
         if (isNewComponent && item.newComponentType) {
           onDropNewComponent?.(item.newComponentType, id, pos);
         } else if (isCardPreset && item.isCardPreset) {
@@ -287,7 +446,11 @@ export const CanvasNode = memo(function CanvasNode({
       parentNode,
       nodes,
       previewMode,
+      isLocked,
       dropPosition,
+      zoom,
+      canvasViewportRef,
+      onSmartGuidesChange,
       onMoveNode,
       onDropNewComponent,
       onDropCardPreset,
@@ -300,13 +463,14 @@ export const CanvasNode = memo(function CanvasNode({
   useEffect(() => {
     if (!isOverShallow && dropPosition !== null) {
       setDropPosition(null);
+      onSmartGuidesChange?.(null);
     }
-  }, [isOverShallow, dropPosition]);
+  }, [isOverShallow, dropPosition, onSmartGuidesChange]);
 
   const attachRef = useCallback(
     (el: HTMLElement | null) => {
       elementRef.current = el;
-      if (previewMode) {
+      if (previewMode || isLocked) {
         drag(null);
         drop(null);
         return;
@@ -318,14 +482,16 @@ export const CanvasNode = memo(function CanvasNode({
       }
       drop(el);
     },
-    [drag, drop, id, previewMode]
+    [drag, drop, id, previewMode, isLocked]
   );
 
   if (!node) return null;
   if (id !== 'root' && isNodeHiddenInTree(nodes, id)) return null;
 
-  const isSelected = !previewMode && (selectedId === id || selectedIds.includes(id));
-  const isMultiSelected = !previewMode && selectedIds.length > 1 && selectedIds.includes(id);
+  const isSelected =
+    !previewMode && !isLocked && (selectedId === id || selectedIds.includes(id));
+  const isMultiSelected =
+    !previewMode && !isLocked && selectedIds.length > 1 && selectedIds.includes(id);
   const isSearchHighlighted = !previewMode && highlightedNodeId === id;
   const isSearchMatch = !previewMode && Boolean(matchingSearchIds?.has(id));
   const isRoot = id === 'root';
@@ -334,26 +500,29 @@ export const CanvasNode = memo(function CanvasNode({
   const handleClick = (e: React.MouseEvent) => {
     if (previewMode) return;
     e.stopPropagation();
+    if (isLocked) return;
     onSelect(id, e.shiftKey || e.ctrlKey || e.metaKey);
   };
 
-  const canShowDragHandle = !previewMode && !isRoot;
+  const canShowDragHandle = !previewMode && !isRoot && !isLocked;
 
   const editorOutlineClass = previewMode
     ? ''
-    : isSearchHighlighted
-      ? 'ring-2 ring-amber-400 ring-offset-2 shadow-[0_0_0_4px_rgba(251,191,36,0.28)] relative z-20 cursor-grab active:cursor-grabbing'
-      : isMultiSelected
-        ? 'ring-2 ring-violet-500 ring-offset-1 relative z-10 cursor-grab active:cursor-grabbing'
-        : isSelected
-          ? isRoot
-            ? 'ring-2 ring-inset ring-blue-500 rounded-2xl relative z-10'
-            : 'ring-2 ring-blue-500 ring-offset-1 relative z-10 cursor-grab active:cursor-grabbing'
-          : isSearchMatch
-            ? 'ring-1 ring-amber-300 relative z-10 transition-shadow duration-150 cursor-grab active:cursor-grabbing'
-            : isRoot
-              ? 'relative transition-shadow duration-150 cursor-pointer'
-              : 'hover:ring-1 hover:ring-blue-300 relative transition-shadow duration-150 cursor-grab active:cursor-grabbing';
+    : isLocked
+      ? 'relative cursor-default select-none'
+      : isSearchHighlighted
+        ? 'ring-2 ring-amber-400 ring-offset-2 shadow-[0_0_0_4px_rgba(251,191,36,0.28)] relative z-20 cursor-grab active:cursor-grabbing'
+        : isMultiSelected
+          ? 'ring-2 ring-violet-500 ring-offset-1 relative z-10 cursor-grab active:cursor-grabbing'
+          : isSelected
+            ? isRoot
+              ? 'ring-2 ring-inset ring-blue-500 rounded-2xl relative z-10'
+              : 'ring-2 ring-blue-500 ring-offset-1 relative z-10 cursor-grab active:cursor-grabbing'
+            : isSearchMatch
+              ? 'ring-1 ring-amber-300 relative z-10 transition-shadow duration-150 cursor-grab active:cursor-grabbing'
+              : isRoot
+                ? 'relative transition-shadow duration-150 cursor-pointer'
+                : 'hover:ring-1 hover:ring-blue-300 relative transition-shadow duration-150 cursor-grab active:cursor-grabbing';
 
   const hoverDragHandleClass =
     canShowDragHandle && !isDragging
@@ -363,7 +532,7 @@ export const CanvasNode = memo(function CanvasNode({
   const dragStateClass = !previewMode && isDragging ? 'opacity-40' : '';
 
   const dropIndicatorClass =
-    !previewMode && isOverShallow && dropPosition
+    !previewMode && !isLocked && isOverShallow && dropPosition
       ? dropPosition === 'inside'
         ? isRoot
           ? 'ring-2 ring-inset ring-blue-500 bg-blue-50/30 rounded-2xl'
@@ -388,15 +557,178 @@ export const CanvasNode = memo(function CanvasNode({
     `${node.props.className || ''} ${rootFillClass} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim();
 
   const dndDataProps = {
+    ...getSafeDomMetadataAttrs(node.htmlAttrs),
     'data-node-id': id,
     'data-node-type': node.type,
     'data-selected': isSelected ? 'true' : undefined,
+    'data-locked': isLocked ? 'true' : undefined,
     'data-search-highlighted': isSearchHighlighted ? 'true' : undefined,
     'data-search-match': isSearchMatch ? 'true' : undefined,
     'data-guides': !previewMode && showGuides ? 'on' : undefined,
     'data-drop-position':
-      !previewMode && isOverShallow && dropPosition ? dropPosition : undefined,
+      !previewMode && !isLocked && isOverShallow && dropPosition
+        ? dropPosition
+        : undefined,
+    draggable: isLocked ? false : undefined,
   };
+
+  const canShowResizeHandles =
+    !previewMode &&
+    !isRoot &&
+    !isLocked &&
+    isSelected &&
+    !isMultiSelected &&
+    Boolean(onResizeNode);
+
+  const startResize = useCallback(
+    (direction: ResizeHandleDirection, e: React.PointerEvent<HTMLSpanElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const el = elementRef.current;
+      const viewportEl = canvasViewportRef?.current || null;
+      if (!el || !node || !onResizeNode) return;
+
+      const safeZoom = zoom > 0 ? zoom : 1;
+      const startClientX = e.clientX;
+      const startClientY = e.clientY;
+      const initialDomRect = el.getBoundingClientRect();
+      const viewportRect = viewportEl?.getBoundingClientRect();
+      const initialBox: RectBox = viewportRect
+        ? toViewportRelativeBox(initialDomRect, viewportRect, safeZoom, id)
+        : {
+            id,
+            left: 0,
+            top: 0,
+            width: initialDomRect.width / safeZoom,
+            height: initialDomRect.height / safeZoom,
+          };
+
+      const containerId = node.parentId || 'root';
+      const boxes = collectContainerAndSiblingBoxes(
+        containerId,
+        id,
+        nodes,
+        viewportEl,
+        safeZoom
+      );
+      const fallbackParentBox: RectBox = boxes?.parentBox || {
+        left: 0,
+        top: 0,
+        width: initialBox.width + 200,
+        height: initialBox.height + 200,
+      };
+      const siblingBoxes = boxes?.siblingBoxes || [];
+      const baseClassName = node.props.className || '';
+      let latestClassName = baseClassName;
+
+      setIsResizing(true);
+      onSmartGuidesChange?.({
+        guides: [],
+        activeBox: initialBox,
+        badgeText: `${Math.round(initialBox.width)} × ${Math.round(initialBox.height)} px`,
+        mode: 'resize',
+      });
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        const dx = (moveEvent.clientX - startClientX) / safeZoom;
+        const dy = (moveEvent.clientY - startClientY) / safeZoom;
+        const proposed: RectBox = {
+          ...initialBox,
+          width:
+            direction === 'e' || direction === 'se'
+              ? initialBox.width + dx
+              : initialBox.width,
+          height:
+            direction === 's' || direction === 'se'
+              ? initialBox.height + dy
+              : initialBox.height,
+        };
+
+        const snap = computeResizeSmartGuides(
+          proposed,
+          direction,
+          fallbackParentBox,
+          siblingBoxes,
+          8
+        );
+
+        const nextWidth =
+          direction === 'e' || direction === 'se' ? snap.snappedRect.width : null;
+        const nextHeight =
+          direction === 's' || direction === 'se' ? snap.snappedRect.height : null;
+
+        latestClassName = applySizeClassesToClassName(
+          baseClassName,
+          nextWidth,
+          nextHeight
+        );
+
+        onResizeNode(id, latestClassName, false);
+        onSmartGuidesChange?.({
+          guides: snap.guides,
+          activeBox: snap.snappedRect,
+          badgeText: `${Math.round(snap.snappedRect.width)} × ${Math.round(snap.snappedRect.height)} px`,
+          mode: 'resize',
+        });
+      };
+
+      const handlePointerUp = () => {
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
+        setIsResizing(false);
+        onSmartGuidesChange?.(null);
+        if (latestClassName !== baseClassName) {
+          onResizeNode(id, latestClassName, true);
+        }
+      };
+
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp);
+      window.addEventListener('pointercancel', handlePointerUp);
+    },
+    [id, node, nodes, zoom, canvasViewportRef, onResizeNode, onSmartGuidesChange]
+  );
+
+  const resizeHandles = canShowResizeHandles ? (
+    <>
+      <span
+        data-testid="resize-handle-e"
+        data-resize-handle="e"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Zmień szerokość elementu"
+        title="Przeciągnij, aby zmienić szerokość (z przyciąganiem)"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => startResize('e', e)}
+        className="absolute top-1/2 -right-1.5 -translate-y-1/2 z-30 w-2.5 h-6 rounded-full bg-white border-2 border-blue-600 shadow-sm hover:bg-blue-50 cursor-ew-resize select-none"
+      />
+      <span
+        data-testid="resize-handle-s"
+        data-resize-handle="s"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Zmień wysokość elementu"
+        title="Przeciągnij, aby zmienić wysokość (z przyciąganiem)"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => startResize('s', e)}
+        className="absolute left-1/2 -bottom-1.5 -translate-x-1/2 z-30 w-6 h-2.5 rounded-full bg-white border-2 border-blue-600 shadow-sm hover:bg-blue-50 cursor-ns-resize select-none"
+      />
+      <span
+        data-testid="resize-handle-se"
+        data-resize-handle="se"
+        role="presentation"
+        aria-label="Zmień szerokość i wysokość elementu"
+        title="Przeciągnij, aby zmienić rozmiar (z przyciąganiem)"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => startResize('se', e)}
+        className="absolute -right-1.5 -bottom-1.5 z-30 w-3 h-3 rounded-sm bg-blue-600 border-2 border-white shadow-sm hover:scale-110 transition-transform cursor-nwse-resize select-none"
+      />
+    </>
+  ) : null;
 
   const dragHandle = canShowDragHandle ? (
     <span
@@ -428,6 +760,10 @@ export const CanvasNode = memo(function CanvasNode({
       onDropNewIcon={onDropNewIcon}
       onDropSavedComponent={onDropSavedComponent}
       onDropAsset={onDropAsset}
+      canvasViewportRef={canvasViewportRef}
+      zoom={zoom}
+      onSmartGuidesChange={onSmartGuidesChange}
+      onResizeNode={onResizeNode}
     />
   ));
 
@@ -445,6 +781,7 @@ export const CanvasNode = memo(function CanvasNode({
         className={`${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass} relative`.trim()}
       >
         {dragHandle}
+        {resizeHandles}
         <MaterialMuiNodeView node={node} themeVars={themeVars}>
           {renderedChildNodes}
         </MaterialMuiNodeView>
@@ -463,6 +800,7 @@ export const CanvasNode = memo(function CanvasNode({
           onClick={handleClick}
         >
           {dragHandle}
+          {resizeHandles}
           {node.children.length === 0 && !previewMode && isRoot && (
             <div
               data-testid="empty-canvas-cue"
@@ -513,6 +851,7 @@ export const CanvasNode = memo(function CanvasNode({
           onClick={handleClick}
         >
           {dragHandle}
+          {resizeHandles}
           {node.content}
         </h2>
       );
@@ -525,6 +864,7 @@ export const CanvasNode = memo(function CanvasNode({
           onClick={handleClick}
         >
           {dragHandle}
+          {resizeHandles}
           {node.content}
         </p>
       );
@@ -537,6 +877,7 @@ export const CanvasNode = memo(function CanvasNode({
           onClick={handleClick}
         >
           {dragHandle}
+          {resizeHandles}
           {node.content}
         </span>
       );
@@ -550,6 +891,7 @@ export const CanvasNode = memo(function CanvasNode({
           onClick={handleClick}
         >
           {dragHandle}
+          {resizeHandles}
           {node.content}
         </button>
       );
@@ -576,6 +918,7 @@ export const CanvasNode = memo(function CanvasNode({
           className={`${outerClassName} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
         >
           {dragHandle}
+          {resizeHandles}
           <input
             className={`${innerClassName} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
             placeholder={node.props.placeholder}
@@ -594,6 +937,7 @@ export const CanvasNode = memo(function CanvasNode({
             className={`${baseClassName} bg-slate-100 border border-slate-200 flex flex-col items-center justify-center gap-1.5 text-slate-400 min-h-[120px]`.trim()}
           >
             {dragHandle}
+            {resizeHandles}
             <ImageIcon className="w-6 h-6" />
             <span className="text-xs font-medium text-slate-500">
               {node.name || 'Obraz niedostępny'}
@@ -625,6 +969,7 @@ export const CanvasNode = memo(function CanvasNode({
           className={`${outerClassName} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
         >
           {dragHandle}
+          {resizeHandles}
           <img
             className={`${innerClassName} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
             src={node.props.src}
@@ -649,6 +994,7 @@ export const CanvasNode = memo(function CanvasNode({
           className={`${wrapperClassName} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim()}
         >
           {dragHandle}
+          {resizeHandles}
           <IconComponent className={iconClassName} aria-hidden="true" />
         </span>
       );

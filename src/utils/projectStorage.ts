@@ -4,6 +4,7 @@ import type {
   SavedProjectRecord,
   SeoMetadata,
   TailwindVersion,
+  TargetFramework,
   ThemeMode,
   ThemeVariable,
 } from '../types/editor';
@@ -12,6 +13,8 @@ export const SAVED_PROJECTS_STORAGE_KEY = 'react_ui_editor_saved_projects_v1';
 export const ACTIVE_PROJECT_ID_STORAGE_KEY =
   'react_ui_editor_active_project_id_v1';
 export const DARK_MODE_STORAGE_KEY = 'react_ui_editor_dark_mode_v1';
+export const TARGET_FRAMEWORK_STORAGE_KEY =
+  'react_ui_editor_target_framework_v1';
 
 export interface ProjectCaptureInput {
   id?: string | null;
@@ -25,6 +28,7 @@ export interface ProjectCaptureInput {
   bootstrapVersion: BootstrapVersion;
   enableMd2: boolean;
   enableMd3: boolean;
+  targetFramework?: TargetFramework;
   now?: number;
 }
 
@@ -47,6 +51,27 @@ export function persistThemeMode(mode: ThemeMode): void {
   try {
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(DARK_MODE_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function loadSavedTargetFramework(): TargetFramework {
+  try {
+    if (typeof window === 'undefined') return 'react';
+    const raw = window.localStorage.getItem(TARGET_FRAMEWORK_STORAGE_KEY);
+    if (raw === 'html5' || raw === 'react') return raw;
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'react';
+}
+
+export function persistTargetFramework(framework: TargetFramework): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(TARGET_FRAMEWORK_STORAGE_KEY, framework);
     }
   } catch {
     // Ignore storage write errors
@@ -86,6 +111,8 @@ export function createSavedProjectRecord(
     bootstrapVersion: input.bootstrapVersion,
     enableMd2: input.enableMd2,
     enableMd3: input.enableMd3,
+    targetFramework:
+      input.targetFramework ?? existingRecord?.targetFramework ?? 'react',
   };
 }
 
@@ -273,6 +300,8 @@ export function parseImportedProjectJson(
         candidate.bootstrapVersion === '4.6.2' ? '4.6.2' : '5.2.3',
       enableMd2: Boolean(candidate.enableMd2),
       enableMd3: Boolean(candidate.enableMd3),
+      targetFramework:
+        candidate.targetFramework === 'html5' ? 'html5' : 'react',
     };
   } catch {
     return null;
