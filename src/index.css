@@ -305,3 +305,13 @@ html.dark [data-testid="custom-styles-css-textarea"] {
 .animate-scale-in {
   animation: studioScaleIn 0.35s ease-out both;
 }
+
+/* Global Animations toggle: pause/disable entrance animations on the canvas for static design review */
+[data-global-animations="disabled"] .animate-fade-in,
+[data-global-animations="disabled"] .animate-slide-up,
+[data-global-animations="disabled"] .animate-scale-in {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+

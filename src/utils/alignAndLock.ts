@@ -459,3 +459,206 @@ export const distributeSpaceInTree = (
 
   return changed ? next : prev;
 };
+
+export type BulkDistributeAxis = 'horizontal' | 'vertical';
+
+export const BULK_DISTRIBUTE_GAP_OPTIONS = [
+  { token: '', label: 'Auto' },
+  { token: 'gap-2', label: '8px' },
+  { token: 'gap-4', label: '16px' },
+  { token: 'gap-6', label: '24px' },
+  { token: 'gap-8', label: '32px' },
+] as const;
+
+export interface BulkDistributeInfo {
+  canBulkDistribute: boolean;
+  selectedCount: number;
+  sharedParentId: string | null;
+  sharedParentName: string;
+  activeAxis: BulkDistributeAxis | '';
+  currentGapToken: string;
+  reason?: string;
+}
+
+const GAP_TOKEN_RE = /^gap-(?:\d+(?:\.\d+)?|\[[^\]]+\])$/;
+
+export const detectActiveBulkDistributeAxis = (
+  containerClassName = ''
+): BulkDistributeAxis | '' => {
+  const tokens = containerClassName.split(/\s+/).filter(Boolean);
+  if (!tokens.includes('justify-evenly')) return '';
+  if (tokens.includes('flex-col') || tokens.includes('flex-col-reverse')) {
+    return 'vertical';
+  }
+  if (tokens.includes('flex') || tokens.includes('flex-row')) {
+    return 'horizontal';
+  }
+  return '';
+};
+
+export const resolveBulkDistributeInfo = (
+  nodes: NodesMap,
+  selectedIds: string[]
+): BulkDistributeInfo => {
+  const unlockedNonRoot = selectedIds.filter(
+    (id) => id !== 'root' && Boolean(nodes[id]) && !isNodeLockedInTree(nodes, id)
+  );
+
+  if (unlockedNonRoot.length < 2) {
+    return {
+      canBulkDistribute: false,
+      selectedCount: unlockedNonRoot.length,
+      sharedParentId: null,
+      sharedParentName: '',
+      activeAxis: '',
+      currentGapToken: '',
+      reason: 'Shift+Klik min. 2 elem.',
+    };
+  }
+
+  const parentIds = new Set(
+    unlockedNonRoot
+      .map((id) => nodes[id]?.parentId)
+      .filter((pid): pid is string => Boolean(pid && nodes[pid]))
+  );
+
+  if (parentIds.size !== 1) {
+    return {
+      canBulkDistribute: false,
+      selectedCount: unlockedNonRoot.length,
+      sharedParentId: null,
+      sharedParentName: '',
+      activeAxis: '',
+      currentGapToken: '',
+      reason: 'Wymagany wspólny kontener',
+    };
+  }
+
+  const [sharedParentId] = Array.from(parentIds);
+  const parent = nodes[sharedParentId];
+  if (
+    !parent ||
+    !isContainerNodeType(parent.type) ||
+    (sharedParentId !== 'root' && isNodeLockedInTree(nodes, sharedParentId))
+  ) {
+    return {
+      canBulkDistribute: false,
+      selectedCount: unlockedNonRoot.length,
+      sharedParentId: null,
+      sharedParentName: '',
+      activeAxis: '',
+      currentGapToken: '',
+      reason: 'Kontener jest zablokowany',
+    };
+  }
+
+  const parentClass = parent.props.className || '';
+  const tokens = parentClass.split(/\s+/).filter(Boolean);
+  const currentGapToken = tokens.find((t) => GAP_TOKEN_RE.test(t)) || '';
+
+  return {
+    canBulkDistribute: true,
+    selectedCount: unlockedNonRoot.length,
+    sharedParentId,
+    sharedParentName: parent.name || parent.type,
+    activeAxis: detectActiveBulkDistributeAxis(parentClass),
+    currentGapToken,
+  };
+};
+
+export const bulkDistributeSelectedNodesInTree = (
+  prev: NodesMap,
+  selectedIds: string[],
+  axis: BulkDistributeAxis | 'clear',
+  options?: { gapClass?: string }
+): NodesMap => {
+  const info = resolveBulkDistributeInfo(prev, selectedIds);
+  if (!info.canBulkDistribute || !info.sharedParentId) return prev;
+
+  const container = prev[info.sharedParentId];
+  if (!container) return prev;
+
+  const currentTokens = (container.props.className || '')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  let nextTokens: string[];
+  let clearMarginSet: Set<string> | null = null;
+
+  if (axis === 'clear') {
+    nextTokens = currentTokens.filter(
+      (t) =>
+        t !== 'justify-evenly' &&
+        t !== 'justify-between' &&
+        t !== 'justify-around'
+    );
+  } else {
+    nextTokens = currentTokens.filter(
+      (t) =>
+        !JUSTIFY_SET.has(t) &&
+        !FLEX_DIR_CONFLICT_SET.has(t) &&
+        !t.startsWith('grid-cols-')
+    );
+    if (!nextTokens.includes('flex')) nextTokens.push('flex');
+
+    if (axis === 'horizontal') {
+      nextTokens.push('flex-row', 'justify-evenly');
+      clearMarginSet = HORIZ_AUTO_MARGINS;
+    } else {
+      nextTokens.push('flex-col', 'justify-evenly');
+      const hasHeight = nextTokens.some(
+        (t) => t.startsWith('h-') || t.startsWith('min-h-')
+      );
+      if (!hasHeight) {
+        nextTokens.push('min-h-[320px]');
+      }
+      clearMarginSet = VERT_AUTO_MARGINS;
+    }
+  }
+
+  if (options && typeof options.gapClass === 'string') {
+    nextTokens = nextTokens.filter((t) => !GAP_TOKEN_RE.test(t));
+    if (options.gapClass.trim()) {
+      nextTokens.push(options.gapClass.trim());
+    }
+  }
+
+  const nextContainerClass = nextTokens.join(' ');
+  const next: NodesMap = {
+    ...prev,
+    [container.id]: {
+      ...container,
+      props: {
+        ...container.props,
+        className: nextContainerClass,
+      },
+    },
+  };
+
+  let changed = nextContainerClass !== (container.props.className || '');
+
+  if (clearMarginSet) {
+    for (const nodeId of selectedIds) {
+      const child = prev[nodeId];
+      if (!child || isNodeLockedInTree(prev, nodeId)) continue;
+      const childClass = child.props.className || '';
+      const filteredChildClass = childClass
+        .split(/\s+/)
+        .filter((t) => t && !clearMarginSet!.has(t))
+        .join(' ');
+      if (filteredChildClass !== childClass) {
+        changed = true;
+        next[nodeId] = {
+          ...child,
+          props: {
+            ...child.props,
+            className: filteredChildClass,
+          },
+        };
+      }
+    }
+  }
+
+  return changed ? next : prev;
+};
+

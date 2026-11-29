@@ -43,9 +43,11 @@ import {
 } from '../constants/editorDefaults';
 import { ICON_LIBRARY } from '../constants/lucideIcons';
 import { AlignSection } from './AlignSection';
+import { AutoLayoutSection } from './AutoLayoutSection';
 import { CustomStylesPanel } from './CustomStylesPanel';
 import { DesignLintPanel } from './DesignLintPanel';
 import { DevToolsPanel } from './DevToolsPanel';
+import { EffectPresetsSection } from './EffectPresetsSection';
 import { ElementMetadataSection } from './ElementMetadataSection';
 import { ExportPreviewPanel } from './ExportPreviewPanel';
 import { GridLayoutPanel } from './GridLayoutPanel';
@@ -154,6 +156,8 @@ interface InspectorPanelProps {
   onRemoveNodeHtmlAttr: (nodeId: string, attrName: string) => void;
   onInsertBlueprint: (blueprint: NodeBlueprint, label: string) => void;
   targetFramework: TargetFramework;
+  globalAnimationsEnabled: boolean;
+  onToggleGlobalAnimations: () => void;
 }
 
 interface SmartLayoutSuggestion {
@@ -372,6 +376,8 @@ export function InspectorPanel({
   onRemoveNodeHtmlAttr,
   onInsertBlueprint,
   targetFramework,
+  globalAnimationsEnabled,
+  onToggleGlobalAnimations,
 }: InspectorPanelProps) {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>(
     loadInitialInspectorTab
@@ -982,6 +988,17 @@ export function InspectorPanel({
             selectedIds={activeIds}
             onReplaceNodes={onReplaceNodes}
           />
+
+          {!isMultiSelect &&
+            selectedNode &&
+            (selectedNode.type === 'Container' ||
+              selectedNode.type === 'Grid') && (
+              <AutoLayoutSection
+                nodes={nodes}
+                selectedNode={selectedNode}
+                onReplaceNodes={onReplaceNodes}
+              />
+            )}
 
           {!isMultiSelect &&
             selectedNode &&
@@ -1663,6 +1680,17 @@ export function InspectorPanel({
               </div>
             </section>
           )}
+
+          <EffectPresetsSection
+            nodes={nodes}
+            selectedClassNames={activeIds
+              .filter((id) => Boolean(nodes[id]))
+              .map((id) => nodes[id]?.props.className || '')}
+            hasActiveShadowOrRadius={hasShadow || hasRadius}
+            onTransformClassName={applyClassUpdate}
+            globalAnimationsEnabled={globalAnimationsEnabled}
+            onToggleGlobalAnimations={onToggleGlobalAnimations}
+          />
 
           <section
             aria-label="Effects"

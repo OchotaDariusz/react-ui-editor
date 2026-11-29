@@ -1,5 +1,7 @@
-import type { NodeProps, NodesMap, NodeType } from '../types/editor';
+import type { EditorNode, NodeProps, NodesMap, NodeType } from '../types/editor';
 import { isNodeLockedInTree } from './alignAndLock';
+
+export const CUSTOM_VARIANTS_STORAGE_KEY = 'react_ui_editor_custom_variants_v1';
 
 export type VariantPresetKind = 'style' | 'structure';
 
@@ -30,7 +32,12 @@ export interface VariantLibraryPreset {
   replaceGroups: VariantTokenGroup[];
   /** Optional non-className prop updates (e.g. placeholder for Search Pill input) */
   extraProps?: Partial<NodeProps>;
+  /** Marks user-saved reusable variants */
+  isCustom?: boolean;
+  createdAt?: number;
 }
+
+export type CustomVariantsMap = Partial<Record<NodeType, VariantLibraryPreset[]>>;
 
 const STYLE_GROUPS: VariantTokenGroup[] = [
   'bg',
@@ -507,8 +514,12 @@ export const VARIANT_LIBRARY: Record<NodeType, VariantLibraryPreset[]> = {
 };
 
 export const getVariantLibraryForType = (
-  type: NodeType
-): VariantLibraryPreset[] => VARIANT_LIBRARY[type] || [];
+  type: NodeType,
+  customVariants?: CustomVariantsMap
+): VariantLibraryPreset[] => [
+  ...(VARIANT_LIBRARY[type] || []),
+  ...(customVariants?.[type] || []),
+];
 
 const TEXT_SIZE_RE =
   /^text-(?:xs|sm|base|lg|xl|2xl|3xl|4xl|5xl|6xl|\[[^\]]+\])$/;
@@ -569,9 +580,10 @@ const tokenMatchesGroup = (
 export const detectActiveVariantPresetId = (
   nodeType: NodeType,
   currentVariant?: string,
-  className = ''
+  className = '',
+  customVariants?: CustomVariantsMap
 ): string => {
-  const presets = getVariantLibraryForType(nodeType);
+  const presets = getVariantLibraryForType(nodeType, customVariants);
   if (currentVariant && presets.some((p) => p.id === currentVariant)) {
     return currentVariant;
   }
@@ -591,7 +603,8 @@ export const detectActiveVariantPresetId = (
 export const applyVariantLibraryPresetInTree = (
   prev: NodesMap,
   nodeIds: string[],
-  presetId: string
+  presetId: string,
+  customVariants?: CustomVariantsMap
 ): NodesMap => {
   const targetIds = nodeIds.filter(
     (id) => Boolean(prev[id]) && !isNodeLockedInTree(prev, id)
@@ -613,7 +626,7 @@ export const applyVariantLibraryPresetInTree = (
       continue;
     }
 
-    const presets = getVariantLibraryForType(existing.type);
+    const presets = getVariantLibraryForType(existing.type, customVariants);
     const preset = presets.find((p) => p.id === presetId);
     if (!preset) continue;
 
@@ -666,3 +679,215 @@ export const applyVariantLibraryPresetInTree = (
 
   return changed ? next : prev;
 };
+
+const ALL_TOKEN_GROUPS: VariantTokenGroup[] = [
+  'bg',
+  'text',
+  'border',
+  'radius',
+  'shadow',
+  'padding',
+  'width',
+  'height',
+  'layout',
+  'typography',
+  'focus',
+  'hover',
+];
+
+const VALID_NODE_TYPES = new Set<NodeType>([
+  'Container',
+  'Grid',
+  'Heading',
+  'Text',
+  'Button',
+  'Badge',
+  'Input',
+  'Image',
+  'Icon',
+]);
+
+const deriveSwatchClassFromClasses = (className: string): string => {
+  const tokens = className.split(/\s+/).filter(Boolean);
+  const bg = tokens.find((t) => BG_COLOR_RE.test(t) && t !== 'bg-transparent');
+  const border = tokens.find(
+    (t) =>
+      BORDER_TOKEN_RE.test(t) &&
+      t !== 'border' &&
+      t !== 'border-transparent' &&
+      t !== 'border-none'
+  );
+  const isPill = tokens.includes('rounded-full');
+  const parts = [
+    bg || 'bg-slate-200',
+    border || 'border-slate-400',
+    ...(isPill ? ['rounded-full'] : []),
+  ];
+  return parts.join(' ');
+};
+
+const inferReplaceGroupsFromClasses = (
+  className: string
+): VariantTokenGroup[] => {
+  const tokens = className.split(/\s+/).filter(Boolean);
+  const matched = new Set<VariantTokenGroup>();
+  for (const token of tokens) {
+    for (const group of ALL_TOKEN_GROUPS) {
+      if (tokenMatchesGroup(token, group)) {
+        matched.add(group);
+      }
+    }
+  }
+  return matched.size > 0 ? Array.from(matched) : [...STYLE_GROUPS];
+};
+
+const slugifyVariantName = (name: string): string => {
+  const cleaned = name
+    .trim()
+    .replace(/[łŁ]/g, 'l')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned || 'custom';
+};
+
+export const createCustomVariantPreset = (
+  node: EditorNode,
+  rawName: string,
+  rawDescription?: string,
+  idFactory?: () => string
+): VariantLibraryPreset | null => {
+  const label = rawName.trim();
+  if (!label) return null;
+
+  const normalizedClasses = (node.props.className || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const tokenCount = normalizedClasses
+    ? normalizedClasses.split(' ').length
+    : 0;
+  const description =
+    rawDescription?.trim() ||
+    `Własny preset (${tokenCount} ${tokenCount === 1 ? 'klasa' : 'klas'})`;
+
+  const id = idFactory
+    ? idFactory()
+    : `custom-${slugifyVariantName(label)}-${Date.now().toString(36)}`;
+
+  const extraProps: Partial<NodeProps> = {};
+  if (node.type === 'Input' && node.props.placeholder) {
+    extraProps.placeholder = node.props.placeholder;
+  }
+
+  return {
+    id,
+    label,
+    description,
+    kind: 'style',
+    classes: normalizedClasses,
+    swatchClass: deriveSwatchClassFromClasses(normalizedClasses),
+    replaceGroups: inferReplaceGroupsFromClasses(normalizedClasses),
+    ...(Object.keys(extraProps).length > 0 ? { extraProps } : {}),
+    isCustom: true,
+    createdAt: Date.now(),
+  };
+};
+
+export const addCustomVariantToMap = (
+  prev: CustomVariantsMap,
+  nodeType: NodeType,
+  preset: VariantLibraryPreset
+): CustomVariantsMap => {
+  const existing = prev[nodeType] || [];
+  const filtered = existing.filter((item) => item.id !== preset.id);
+  return {
+    ...prev,
+    [nodeType]: [preset, ...filtered],
+  };
+};
+
+export const deleteCustomVariantFromMap = (
+  prev: CustomVariantsMap,
+  nodeType: NodeType,
+  presetId: string
+): CustomVariantsMap => {
+  const existing = prev[nodeType];
+  if (!existing || existing.length === 0) return prev;
+  const filtered = existing.filter((item) => item.id !== presetId);
+  if (filtered.length === existing.length) return prev;
+  return {
+    ...prev,
+    [nodeType]: filtered,
+  };
+};
+
+export const normalizeCustomVariantsMap = (
+  raw: unknown
+): CustomVariantsMap => {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: CustomVariantsMap = {};
+  for (const [key, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!VALID_NODE_TYPES.has(key as NodeType) || !Array.isArray(list)) {
+      continue;
+    }
+    const sanitized: VariantLibraryPreset[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.id !== 'string' || typeof rec.label !== 'string') continue;
+      if (!rec.id.trim() || !rec.label.trim()) continue;
+      const classes = typeof rec.classes === 'string' ? rec.classes.trim() : '';
+      const replaceGroups = Array.isArray(rec.replaceGroups)
+        ? rec.replaceGroups.filter((g): g is VariantTokenGroup =>
+            ALL_TOKEN_GROUPS.includes(g as VariantTokenGroup)
+          )
+        : inferReplaceGroupsFromClasses(classes);
+      sanitized.push({
+        id: rec.id.trim(),
+        label: rec.label.trim(),
+        description:
+          typeof rec.description === 'string' && rec.description.trim()
+            ? rec.description.trim()
+            : 'Własny preset',
+        kind: rec.kind === 'structure' ? 'structure' : 'style',
+        classes,
+        swatchClass:
+          typeof rec.swatchClass === 'string' && rec.swatchClass.trim()
+            ? rec.swatchClass.trim()
+            : deriveSwatchClassFromClasses(classes),
+        replaceGroups:
+          replaceGroups.length > 0 ? replaceGroups : [...STYLE_GROUPS],
+        ...(rec.extraProps && typeof rec.extraProps === 'object'
+          ? { extraProps: rec.extraProps as Partial<NodeProps> }
+          : {}),
+        isCustom: true,
+        createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : undefined,
+      });
+    }
+    if (sanitized.length > 0) {
+      result[key as NodeType] = sanitized;
+    }
+  }
+  return result;
+};
+
+export const loadCustomVariantsFromStorage = (): CustomVariantsMap => {
+  try {
+    const raw = localStorage.getItem(CUSTOM_VARIANTS_STORAGE_KEY);
+    if (!raw) return {};
+    return normalizeCustomVariantsMap(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+};
+
+export const saveCustomVariantsToStorage = (map: CustomVariantsMap): void => {
+  try {
+    localStorage.setItem(CUSTOM_VARIANTS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+

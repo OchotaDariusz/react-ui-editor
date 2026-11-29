@@ -18,20 +18,27 @@ import {
 } from './editorLogic';
 import {
   alignSelectedNodesInTree,
+  bulkDistributeSelectedNodesInTree,
   centerSelectedNodesInTree,
   clearSelectedNodesAlignmentInTree,
+  detectActiveBulkDistributeAxis,
   detectActiveDistributeMode,
   distributeSpaceInTree,
   filterUnlockedSelectionIds,
   getMultiAlignmentSummary,
   isNodeLockedInTree,
+  resolveBulkDistributeInfo,
   resolveDistributeTarget,
   toggleNodeLockInTree,
 } from './alignAndLock';
 import {
+  addCustomVariantToMap,
   applyVariantLibraryPresetInTree,
+  createCustomVariantPreset,
+  deleteCustomVariantFromMap,
   detectActiveVariantPresetId,
   getVariantLibraryForType,
+  normalizeCustomVariantsMap,
 } from './variantLibrary';
 import {
   generateSelectedNodeExportPreview,
@@ -3326,7 +3333,455 @@ test('generateSelectedNodeExportPreview outputs isolated raw JSX and HTML strict
   assert.ok(tokens.some((t) => t.kind === 'string' && t.text === '"px-4"'));
 });
 
+test('Variant Library Save as New Variant creates, persists/normalizes, applies, and deletes reusable custom presets', () => {
+  // Rejects blank names
+  assert.equal(createCustomVariantPreset(INITIAL_NODES['btn-1'], '   '), null);
 
+  // Customize btn-1 styling and save as a new custom variant
+  const styledTree = updateNodeInTree(
+    INITIAL_NODES,
+    'btn-1',
+    'className',
+    'px-6 py-3 rounded-full bg-emerald-600 text-white hover:bg-emerald-700 shadow-lg font-semibold text-sm',
+    true
+  );
 
+  const customPreset = createCustomVariantPreset(
+    styledTree['btn-1'],
+    'Emerald Pill CTA',
+    'Główny przycisk kampanii',
+    () => 'custom-emerald-pill'
+  );
+  assert.ok(customPreset);
+  assert.equal(customPreset.id, 'custom-emerald-pill');
+  assert.equal(customPreset.isCustom, true);
+  assert.ok(customPreset.swatchClass.includes('bg-emerald-600'));
+  assert.ok(customPreset.swatchClass.includes('rounded-full'));
 
+  const customMap = addCustomVariantToMap({}, 'Button', customPreset);
+  assert.ok(
+    getVariantLibraryForType('Button', customMap).some(
+      (p) => p.id === 'custom-emerald-pill'
+    )
+  );
+
+  // Round-trip normalization handles valid + ignores malformed entries
+  const normalized = normalizeCustomVariantsMap({
+    ...customMap,
+    InvalidType: [{ id: 'x', label: 'Bad' }],
+    Button: [...(customMap.Button || []), { id: '', label: 'Invalid' }],
+  });
+  assert.equal(normalized.Button?.length, 1);
+  assert.equal(normalized.Button?.[0].id, 'custom-emerald-pill');
+
+  // Add a second default button and apply the saved custom variant to it
+  const added = addNodeToTree(INITIAL_NODES, 'hero-1', 'Button', () => 'btn-2');
+  const appliedToSecond = applyVariantLibraryPresetInTree(
+    added.nodes,
+    ['btn-2'],
+    'custom-emerald-pill',
+    normalized
+  );
+  const secondBtnCls = appliedToSecond['btn-2'].props.className || '';
+  assert.equal(appliedToSecond['btn-2'].variant, 'custom-emerald-pill');
+  assert.ok(secondBtnCls.includes('bg-emerald-600'));
+  assert.ok(secondBtnCls.includes('rounded-full'));
+  assert.equal(secondBtnCls.includes('bg-blue-600'), false);
+  assert.equal(
+    detectActiveVariantPresetId(
+      'Button',
+      appliedToSecond['btn-2'].variant,
+      secondBtnCls,
+      normalized
+    ),
+    'custom-emerald-pill'
+  );
+
+  // Deleting custom variant removes it immutably
+  const afterDelete = deleteCustomVariantFromMap(
+    normalized,
+    'Button',
+    'custom-emerald-pill'
+  );
+  assert.equal(afterDelete.Button?.length, 0);
+  assert.equal(normalized.Button?.length, 1);
+});
+
+test('Bulk Distribution distributes spacing evenly horizontally and vertically for multiple selected nodes', () => {
+  // Single selection cannot bulk distribute
+  const singleInfo = resolveBulkDistributeInfo(INITIAL_NODES, ['btn-1']);
+  assert.equal(singleInfo.canBulkDistribute, false);
+
+  // Multi-select of 2+ unlocked siblings inside hero-1 enables bulk distribution
+  const multiInfo = resolveBulkDistributeInfo(INITIAL_NODES, [
+    'heading-1',
+    'btn-1',
+  ]);
+  assert.equal(multiInfo.canBulkDistribute, true);
+  assert.equal(multiInfo.selectedCount, 2);
+  assert.equal(multiInfo.sharedParentId, 'hero-1');
+
+  // Add conflicting auto-margin on btn-1 to verify it gets cleared during horizontal bulk distribute
+  const withMargin = updateNodeInTree(
+    INITIAL_NODES,
+    'btn-1',
+    'className',
+    `${INITIAL_NODES['btn-1'].props.className || ''} ml-auto`,
+    true
+  );
+
+  const bulkH = bulkDistributeSelectedNodesInTree(
+    withMargin,
+    ['heading-1', 'btn-1'],
+    'horizontal',
+    { gapClass: 'gap-6' }
+  );
+  const heroHCls = bulkH['hero-1'].props.className || '';
+  assert.ok(heroHCls.includes('flex-row'));
+  assert.ok(heroHCls.includes('justify-evenly'));
+  assert.ok(heroHCls.includes('gap-6'));
+  assert.equal((bulkH['btn-1'].props.className || '').includes('ml-auto'), false);
+  assert.equal(detectActiveBulkDistributeAxis(heroHCls), 'horizontal');
+
+  // Switch to vertical even distribution
+  const bulkV = bulkDistributeSelectedNodesInTree(
+    bulkH,
+    ['heading-1', 'btn-1'],
+    'vertical',
+    { gapClass: 'gap-8' }
+  );
+  const heroVCls = bulkV['hero-1'].props.className || '';
+  assert.ok(heroVCls.includes('flex-col'));
+  assert.ok(heroVCls.includes('justify-evenly'));
+  assert.ok(heroVCls.includes('gap-8'));
+  assert.ok(heroVCls.includes('min-h-[320px]'));
+  assert.equal(detectActiveBulkDistributeAxis(heroVCls), 'vertical');
+
+  // Clear bulk distribution removes justify-evenly
+  const bulkCleared = bulkDistributeSelectedNodesInTree(
+    bulkV,
+    ['heading-1', 'btn-1'],
+    'clear'
+  );
+  assert.equal(
+    detectActiveBulkDistributeAxis(bulkCleared['hero-1'].props.className || ''),
+    ''
+  );
+
+  // Locked parent rejects bulk distribution
+  const lockedHero = toggleNodeLockInTree(INITIAL_NODES, 'hero-1');
+  assert.equal(
+    resolveBulkDistributeInfo(lockedHero, ['heading-1', 'btn-1'])
+      .canBulkDistribute,
+    false
+  );
+  assert.equal(
+    bulkDistributeSelectedNodesInTree(
+      lockedHero,
+      ['heading-1', 'btn-1'],
+      'horizontal'
+    ),
+    lockedHero
+  );
+});
+
+test('Auto-Layout analyzes container children count and dimensions, applies Flexbox classes cleanly, and respects locks', async () => {
+  const {
+    analyzeContainerAutoLayout,
+    applyAutoLayoutClasses,
+    applyAutoLayoutToContainerInTree,
+  } = await import('./autoLayout.ts');
+  const { toggleNodeLockInTree } = await import('./alignAndLock.ts');
+
+  // 1. Default hero-1 (Badge + Heading + Text + Button — editorial stack) -> flex-col justify-center items-center gap-4
+  const heroAnalysis = analyzeContainerAutoLayout(INITIAL_NODES, 'hero-1');
+  assert.equal(heroAnalysis.canApply, true);
+  assert.equal(heroAnalysis.visibleChildCount, 4);
+  assert.equal(heroAnalysis.direction, 'flex-col');
+  assert.equal(heroAnalysis.justify, 'justify-center');
+  assert.equal(heroAnalysis.align, 'items-center');
+  assert.equal(heroAnalysis.gap, 'gap-4');
+
+  const appliedHero = applyAutoLayoutToContainerInTree(INITIAL_NODES, 'hero-1');
+  const heroCls = appliedHero['hero-1'].props.className || '';
+  assert.ok(heroCls.includes('flex'));
+  assert.ok(heroCls.includes('flex-col'));
+  assert.ok(heroCls.includes('justify-center'));
+  assert.ok(heroCls.includes('items-center'));
+  assert.ok(heroCls.includes('gap-4'));
+  // Visual styles preserved from original hero-1
+  const origVisualTokens = (INITIAL_NODES['hero-1'].props.className || '')
+    .split(/\s+/)
+    .filter((t) => /^(p-|px-|py-|bg-|border|rounded|shadow)/.test(t));
+  assert.ok(origVisualTokens.length > 0);
+  for (const token of origVisualTokens) {
+    assert.ok(heroCls.includes(token), `Expected visual token "${token}" to be preserved`);
+  }
+
+  // 2. Empty container -> centered ready-to-drop flex-col justify-center items-center gap-4
+  const emptyRes = addNodeToTree(INITIAL_NODES, 'root', 'Container', () => 'empty-box');
+  const emptyAnalysis = analyzeContainerAutoLayout(emptyRes.nodes, 'empty-box');
+  assert.equal(emptyAnalysis.visibleChildCount, 0);
+  assert.equal(emptyAnalysis.classSummary, 'flex flex-col justify-center items-center gap-4');
+
+  // 3. Compact 3-button row -> horizontal flex-row flex-wrap justify-center items-center gap-4
+  let tree = emptyRes.nodes;
+  for (let i = 1; i <= 3; i++) {
+    tree = addNodeToTree(tree, 'empty-box', 'Button', () => `compact-btn-${i}`).nodes;
+  }
+  const compactAnalysis = analyzeContainerAutoLayout(tree, 'empty-box');
+  assert.equal(compactAnalysis.visibleChildCount, 3);
+  assert.equal(compactAnalysis.direction, 'flex-row');
+  assert.equal(compactAnalysis.wrap, true);
+  assert.equal(compactAnalysis.justify, 'justify-center');
+  assert.equal(compactAnalysis.align, 'items-center');
+  assert.equal(compactAnalysis.gap, 'gap-4');
+
+  // 4. DOM measurements override inferred dimensions (e.g. wide elements force vertical stack)
+  const domForcedStack = analyzeContainerAutoLayout(tree, 'empty-box', {
+    'compact-btn-1': { width: 420, height: 110 },
+    'compact-btn-2': { width: 420, height: 110 },
+    'compact-btn-3': { width: 420, height: 110 },
+  });
+  assert.equal(domForcedStack.measurementSource, 'dom');
+  assert.equal(domForcedStack.avgWidth, 420);
+  assert.equal(domForcedStack.direction, 'flex-col');
+
+  // 5. Dense 5+ compact children tighten spacing to gap-3
+  for (let i = 4; i <= 5; i++) {
+    tree = addNodeToTree(tree, 'empty-box', 'Button', () => `compact-btn-${i}`).nodes;
+  }
+  const denseAnalysis = analyzeContainerAutoLayout(tree, 'empty-box');
+  assert.equal(denseAnalysis.visibleChildCount, 5);
+  assert.equal(denseAnalysis.gap, 'gap-3');
+
+  // 6. Conflicting Grid & old Flex classes are replaced while preserving colors/padding/border
+  const cleaned = applyAutoLayoutClasses(
+    'p-6 bg-slate-50 border rounded-xl grid grid-cols-1 md:grid-cols-3 gap-8 items-start',
+    ['flex', 'flex-row', 'justify-between', 'items-center', 'gap-4']
+  );
+  assert.ok(cleaned.includes('p-6'));
+  assert.ok(cleaned.includes('bg-slate-50'));
+  assert.ok(cleaned.includes('flex-row'));
+  assert.ok(cleaned.includes('justify-between'));
+  assert.ok(cleaned.includes('gap-4'));
+  assert.equal(cleaned.includes('grid-cols-1'), false);
+  assert.equal(cleaned.includes('md:grid-cols-3'), false);
+  assert.equal(cleaned.includes('gap-8'), false);
+  assert.equal(cleaned.includes('items-start'), false);
+
+  // 7. Quick presets and locked container guard
+  const rowPresetTree = applyAutoLayoutToContainerInTree(INITIAL_NODES, 'hero-1', {
+    preset: 'space-between-row',
+  });
+  assert.ok((rowPresetTree['hero-1'].props.className || '').includes('justify-between'));
+  assert.ok((rowPresetTree['hero-1'].props.className || '').includes('flex-row'));
+
+  const lockedHero = toggleNodeLockInTree(INITIAL_NODES, 'hero-1');
+  assert.equal(analyzeContainerAutoLayout(lockedHero, 'hero-1').canApply, false);
+  assert.equal(applyAutoLayoutToContainerInTree(lockedHero, 'hero-1'), lockedHero);
+
+  // 8. Non-container node rejects Auto-Layout
+  assert.equal(analyzeContainerAutoLayout(INITIAL_NODES, 'btn-1').canApply, false);
+  assert.equal(applyAutoLayoutToContainerInTree(INITIAL_NODES, 'btn-1'), INITIAL_NODES);
+});
+
+test('Library visual thumbnail profiles cover every UI_LIBRARY_COMPONENTS blueprint with valid Tailwind scaling classes', async () => {
+  const { UI_LIBRARY_COMPONENTS } = await import('./uiLibrary.ts');
+  const { getLibraryThumbnailProfile } = await import('./libraryPreview.ts');
+  const { LUCIDE_ICON_MAP } = await import('../constants/lucideIcons.ts');
+
+  assert.ok(UI_LIBRARY_COMPONENTS.length >= 10);
+
+  const collectIcons = (bp: (typeof UI_LIBRARY_COMPONENTS)[number]['blueprint']): string[] => {
+    const found: string[] = [];
+    if (bp.type === 'Icon' && bp.props.iconName) found.push(bp.props.iconName);
+    for (const child of bp.children || []) {
+      found.push(...collectIcons(child));
+    }
+    return found;
+  };
+
+  for (const item of UI_LIBRARY_COMPONENTS) {
+    const profile = getLibraryThumbnailProfile(item.previewKind);
+    assert.ok(profile, `Missing thumbnail profile for ${item.id}`);
+    assert.ok(profile.stageHeightClass.startsWith('h-'));
+    assert.ok(profile.canvasWidthClass.startsWith('w-['));
+    assert.ok(profile.scaleClass.startsWith('[transform:scale('));
+    assert.ok(profile.zoomPercent >= 35 && profile.zoomPercent <= 75);
+
+    for (const iconName of collectIcons(item.blueprint)) {
+      assert.ok(
+        LUCIDE_ICON_MAP[iconName],
+        `Library blueprint ${item.id} references unknown Lucide icon "${iconName}"`
+      );
+    }
+  }
+});
+
+test('formatNodeCssForClipboard builds clean CSS with selector, applied classes, custom CSS rules, and theme overrides', async () => {
+  const { buildNodeCssSelector, formatNodeCssForClipboard } = await import(
+    './copyNodeCss.ts'
+  );
+
+  // Selector slugification handles Polish diacritics and spaces cleanly
+  assert.equal(
+    buildNodeCssSelector({ id: 'n-1', name: 'Główny Przycisk CTA' }),
+    '.glowny-przycisk-cta'
+  );
+  assert.equal(
+    buildNodeCssSelector({ id: 'n-2', name: '2x Grid Card' }),
+    '.el-2x-grid-card'
+  );
+
+  // Full node with Tailwind classes, bare custom CSS declarations, nested rule, and theme overrides
+  const richNode = {
+    ...INITIAL_NODES['btn-1'],
+    name: 'Hero CTA Button',
+    customStyleCss:
+      'box-shadow: 0 10px 25px rgba(37, 99, 235, 0.25);\nletter-spacing: 0.02em\n&:hover { transform: translateY(-1px); }',
+    themeOverrides: {
+      '--color-primary': '#1d4ed8',
+    },
+  };
+
+  const formatted = formatNodeCssForClipboard(richNode);
+  assert.equal(formatted.selector, '.hero-cta-button');
+  assert.ok(formatted.classCount > 0);
+  assert.equal(formatted.hasCustomCss, true);
+  assert.equal(formatted.hasThemeOverrides, true);
+  assert.ok(formatted.text.includes('/* Hero CTA Button (Button) */'));
+  assert.ok(formatted.text.includes('/* Classes: '));
+  assert.ok(formatted.text.includes('@apply '));
+  assert.ok(formatted.text.includes('--color-primary: #1d4ed8;'));
+  assert.ok(
+    formatted.text.includes('box-shadow: 0 10px 25px rgba(37, 99, 235, 0.25);')
+  );
+  assert.ok(formatted.text.includes('letter-spacing: 0.02em;'));
+  assert.ok(formatted.text.includes('&:hover { transform: translateY(-1px); }'));
+
+  // Node with no classes and no custom CSS outputs a clean valid stub
+  const bareNode = {
+    ...INITIAL_NODES['btn-1'],
+    name: 'Bare Box',
+    props: { className: '' },
+    customStyleCss: '',
+    themeOverrides: undefined,
+  };
+  const bareFormatted = formatNodeCssForClipboard(bareNode);
+  assert.equal(bareFormatted.classCount, 0);
+  assert.equal(bareFormatted.hasCustomCss, false);
+  assert.ok(bareFormatted.text.includes('.bare-box {'));
+  assert.ok(bareFormatted.text.includes('/* No classes or custom CSS applied */'));
+});
+
+test('Surface Effect Presets apply, swap, detect, and clear box-shadow + border-radius Tailwind combinations cleanly', async () => {
+  const {
+    SURFACE_EFFECT_PRESETS,
+    applySurfaceEffectPreset,
+    clearSurfaceEffectPreset,
+    detectActiveSurfaceEffectPresetId,
+    detectSharedSurfaceEffectPresetId,
+  } = await import('./effectPresets.ts');
+
+  assert.ok(SURFACE_EFFECT_PRESETS.length >= 6);
+
+  const floatingPreset = SURFACE_EFFECT_PRESETS.find(
+    (p) => p.id === 'floating-modal'
+  );
+  const pillPreset = SURFACE_EFFECT_PRESETS.find((p) => p.id === 'soft-pill');
+  assert.ok(floatingPreset);
+  assert.ok(pillPreset);
+
+  // Applying a preset replaces existing base radius/shadow (including arbitrary tokens) while preserving hover variants & other styles
+  const baseCls =
+    'px-5 py-3 bg-white border border-slate-200 rounded-[10px] shadow-sm hover:shadow-lg transition-all';
+  const withFloating = applySurfaceEffectPreset(baseCls, floatingPreset);
+  assert.ok(withFloating.includes('px-5'));
+  assert.ok(withFloating.includes('bg-white'));
+  assert.ok(withFloating.includes('hover:shadow-lg'));
+  assert.ok(withFloating.includes('rounded-2xl'));
+  assert.ok(withFloating.includes('shadow-xl'));
+  assert.equal(withFloating.includes('rounded-[10px]'), false);
+  assert.equal(withFloating.includes('shadow-sm'), false);
+  assert.equal(
+    detectActiveSurfaceEffectPresetId(withFloating),
+    'floating-modal'
+  );
+
+  // Swapping to Soft Pill cleanly replaces rounded-2xl & shadow-xl without duplicates
+  const withPill = applySurfaceEffectPreset(withFloating, pillPreset);
+  assert.ok(withPill.includes('rounded-full'));
+  assert.ok(withPill.includes('shadow-lg'));
+  assert.equal(withPill.includes('rounded-2xl'), false);
+  assert.equal(withPill.includes('shadow-xl'), false);
+  assert.equal(detectActiveSurfaceEffectPresetId(withPill), 'soft-pill');
+
+  // Multi-select shared preset detection
+  assert.equal(
+    detectSharedSurfaceEffectPresetId([withPill, 'p-4 rounded-full shadow-lg']),
+    'soft-pill'
+  );
+  assert.equal(
+    detectSharedSurfaceEffectPresetId([withPill, withFloating]),
+    ''
+  );
+
+  // Clearing removes base radius & shadow while preserving other classes & hover variants
+  const cleared = clearSurfaceEffectPreset(withPill);
+  assert.equal(cleared.includes('rounded-full'), false);
+  assert.equal(cleared.split(/\s+/).includes('shadow-lg'), false);
+  assert.ok(cleared.includes('hover:shadow-lg'));
+  assert.ok(cleared.includes('bg-white'));
+  assert.equal(detectActiveSurfaceEffectPresetId(cleared), '');
+});
+
+test('Global Animations helpers summarize entrance animations across the canvas and parse persisted toggle state cleanly', async () => {
+  const {
+    parseStoredGlobalAnimationsFlag,
+    summarizeCanvasEntranceAnimations,
+  } = await import('./effectPresets.ts');
+
+  assert.equal(parseStoredGlobalAnimationsFlag(null), true);
+  assert.equal(parseStoredGlobalAnimationsFlag('true'), true);
+  assert.equal(parseStoredGlobalAnimationsFlag('false'), false);
+  assert.equal(parseStoredGlobalAnimationsFlag('disabled'), false);
+
+  // Default INITIAL_NODES has 0 entrance animations
+  const initialSummary = summarizeCanvasEntranceAnimations(INITIAL_NODES);
+  assert.equal(initialSummary.totalCount, 0);
+  assert.deepEqual(initialSummary.nodeIds, []);
+
+  // Apply fade-in, slide-up, and scale-in across 3 distinct nodes
+  let tree = updateNodeInTree(
+    INITIAL_NODES,
+    'hero-1',
+    'className',
+    `${INITIAL_NODES['hero-1'].props.className || ''} animate-fade-in`,
+    true
+  );
+  tree = updateNodeInTree(
+    tree,
+    'heading-1',
+    'className',
+    `${tree['heading-1'].props.className || ''} animate-slide-up`,
+    true
+  );
+  tree = updateNodeInTree(
+    tree,
+    'btn-1',
+    'className',
+    `${tree['btn-1'].props.className || ''} animate-scale-in`,
+    true
+  );
+
+  const summary = summarizeCanvasEntranceAnimations(tree);
+  assert.equal(summary.totalCount, 3);
+  assert.equal(summary.countsByClass['animate-fade-in'], 1);
+  assert.equal(summary.countsByClass['animate-slide-up'], 1);
+  assert.equal(summary.countsByClass['animate-scale-in'], 1);
+  assert.ok(summary.nodeIds.includes('hero-1'));
+  assert.ok(summary.nodeIds.includes('heading-1'));
+  assert.ok(summary.nodeIds.includes('btn-1'));
+});
 

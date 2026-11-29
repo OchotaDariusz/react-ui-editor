@@ -107,6 +107,10 @@ import {
   type DesignLintIssue,
 } from './utils/designLint';
 import {
+  GLOBAL_ANIMATIONS_STORAGE_KEY,
+  parseStoredGlobalAnimationsFlag,
+} from './utils/effectPresets';
+import {
   buildExportFileName,
   downloadTextFile,
   exportCanvasElementAsSvg,
@@ -383,6 +387,17 @@ export default function App() {
   );
   const [webpageImportOpen, setWebpageImportOpen] = useState<boolean>(false);
   const [themeMode, setThemeMode] = useState<ThemeMode>(loadSavedThemeMode);
+  const [globalAnimationsEnabled, setGlobalAnimationsEnabled] = useState<boolean>(
+    () => {
+      try {
+        return parseStoredGlobalAnimationsFlag(
+          localStorage.getItem(GLOBAL_ANIMATIONS_STORAGE_KEY)
+        );
+      } catch {
+        return true;
+      }
+    }
+  );
   const [savedProjects, setSavedProjects] = useState<SavedProjectRecord[]>(
     loadSavedProjectsFromStorage
   );
@@ -2039,6 +2054,9 @@ export default function App() {
 
             <div
               ref={canvasScrollRef}
+              data-global-animations={
+                globalAnimationsEnabled ? 'enabled' : 'disabled'
+              }
               className={`flex-1 overflow-auto bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] dark:bg-[radial-gradient(#334155_1px,transparent_1px)] dark:bg-slate-950 [background-size:18px_18px] ${
                 showRulers && !showCode && !responsivePreview
                   ? 'pt-10 pl-10 pr-6 pb-6'
@@ -2240,6 +2258,21 @@ export default function App() {
             onRemoveNodeHtmlAttr={handleRemoveNodeHtmlAttr}
             onInsertBlueprint={handleInsertExternalBlueprint}
             targetFramework={targetFramework}
+            globalAnimationsEnabled={globalAnimationsEnabled}
+            onToggleGlobalAnimations={() =>
+              setGlobalAnimationsEnabled((prev) => {
+                const next = !prev;
+                try {
+                  localStorage.setItem(
+                    GLOBAL_ANIMATIONS_STORAGE_KEY,
+                    String(next)
+                  );
+                } catch {
+                  // Ignore storage errors
+                }
+                return next;
+              })
+            }
           />
         )}
       </div>

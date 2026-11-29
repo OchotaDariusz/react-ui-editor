@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Accessibility, Plus, Tag, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Accessibility, Check, Copy, Plus, Tag, Trash2 } from 'lucide-react';
 import type { EditorNode } from '../types/editor';
+import {
+  copyTextToClipboard,
+  formatNodeCssForClipboard,
+} from '../utils/copyNodeCss';
 import {
   COMMON_ARIA_ROLES,
   getNodeMetadataAttrs,
@@ -23,12 +27,30 @@ export function ElementMetadataSection({
   const [attrNameDraft, setAttrNameDraft] = useState('');
   const [attrValueDraft, setAttrValueDraft] = useState('');
   const [attrError, setAttrError] = useState('');
+  const [copiedCss, setCopiedCss] = useState(false);
 
   useEffect(() => {
     setAttrNameDraft('');
     setAttrValueDraft('');
     setAttrError('');
+    setCopiedCss(false);
   }, [selectedNode.id]);
+
+  useEffect(() => {
+    if (!copiedCss) return;
+    const timer = window.setTimeout(() => setCopiedCss(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copiedCss]);
+
+  const formattedCss = useMemo(
+    () => formatNodeCssForClipboard(selectedNode),
+    [selectedNode]
+  );
+
+  const handleCopyCss = async () => {
+    await copyTextToClipboard(formattedCss.text);
+    setCopiedCss(true);
+  };
 
   const ariaLabelValue = selectedNode.htmlAttrs?.['aria-label'] || '';
   const roleValue = selectedNode.htmlAttrs?.role || '';
@@ -55,21 +77,50 @@ export function ElementMetadataSection({
     <section
       aria-label="Element Metadata"
       data-testid="inspector-element-metadata-section"
-      className="space-y-2.5 p-3 bg-slate-50 rounded-xl border border-slate-200/80"
+      className="space-y-2.5 p-3 bg-slate-50 dark:bg-slate-900/70 rounded-xl border border-slate-200/80 dark:border-slate-800"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <Tag className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
-          <h3 className="text-[11px] font-bold text-slate-600 tracking-wide truncate">
+          <Tag
+            className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0"
+            aria-hidden="true"
+          />
+          <h3 className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tracking-wide truncate">
             Element Metadata
           </h3>
         </div>
-        <span
-          data-testid="metadata-attr-count"
-          className="text-[10px] font-mono font-semibold text-slate-500 tabular-nums shrink-0"
-        >
-          {totalCount} {totalCount === 1 ? 'atr.' : 'atr.'}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span
+            data-testid="metadata-attr-count"
+            className="text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400 tabular-nums"
+          >
+            {totalCount} atr.
+          </span>
+          <button
+            type="button"
+            data-testid="metadata-copy-css-btn"
+            aria-label={`Kopiuj CSS i klasy dla ${selectedNode.name}`}
+            title={`Kopiuj CSS (${formattedCss.classCount} klas${formattedCss.hasCustomCss ? ' + custom CSS' : ''})`}
+            onClick={() => void handleCopyCss()}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10.5px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              copiedCss
+                ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-slate-800 hover:border-blue-300 dark:hover:border-blue-700 hover:text-blue-700 dark:hover:text-blue-300'
+            }`}
+          >
+            {copiedCss ? (
+              <>
+                <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
+                Skopiowano
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3 shrink-0" aria-hidden="true" />
+                Copy CSS
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       <div className="space-y-2">
