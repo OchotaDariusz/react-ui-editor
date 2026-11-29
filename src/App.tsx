@@ -2239,6 +2239,7 @@ export default function App() {
             onSetNodeHtmlAttr={handleSetNodeHtmlAttr}
             onRemoveNodeHtmlAttr={handleRemoveNodeHtmlAttr}
             onInsertBlueprint={handleInsertExternalBlueprint}
+            targetFramework={targetFramework}
           />
         )}
       </div>

@@ -28,6 +28,15 @@ import {
   resolveDistributeTarget,
   toggleNodeLockInTree,
 } from './alignAndLock';
+import {
+  applyVariantLibraryPresetInTree,
+  detectActiveVariantPresetId,
+  getVariantLibraryForType,
+} from './variantLibrary';
+import {
+  generateSelectedNodeExportPreview,
+  tokenizeMarkupLine,
+} from './nodeExportPreview';
 
 const makeIdFactory = () => {
   let counter = 0;
@@ -3163,6 +3172,160 @@ test('toggleNodeLockInTree, isNodeLockedInTree, and filterUnlockedSelectionIds e
   assert.equal(isNodeLockedInTree(unlockedHero, 'hero-1'), false);
   assert.equal(isNodeLockedInTree(unlockedHero, 'btn-1'), false);
 });
+
+test('Variant Library swaps style and structure presets cleanly across node types and respects locked nodes', () => {
+  // Every node type has curated presets
+  assert.ok(getVariantLibraryForType('Button').length >= 6);
+  assert.ok(getVariantLibraryForType('Container').length >= 6);
+  assert.ok(getVariantLibraryForType('Heading').length >= 3);
+  assert.ok(getVariantLibraryForType('Text').length >= 3);
+  assert.ok(getVariantLibraryForType('Grid').length >= 3);
+  assert.ok(getVariantLibraryForType('Input').length >= 3);
+
+  // Swap Button from primary -> outline -> secondary -> pill-cta
+  const outlineTree = applyVariantLibraryPresetInTree(
+    INITIAL_NODES,
+    ['btn-1'],
+    'outline'
+  );
+  assert.equal(outlineTree['btn-1'].variant, 'outline');
+  const outlineCls = outlineTree['btn-1'].props.className || '';
+  assert.ok(outlineCls.includes('bg-white'));
+  assert.ok(outlineCls.includes('border-slate-300'));
+  assert.ok(outlineCls.includes('px-5'));
+  assert.ok(outlineCls.includes('py-2.5'));
+  assert.ok(outlineCls.includes('rounded-lg'));
+  assert.ok(outlineCls.includes('text-sm'));
+  assert.equal(outlineCls.includes('bg-blue-600'), false);
+  assert.equal(
+    detectActiveVariantPresetId('Button', outlineTree['btn-1'].variant, outlineCls),
+    'outline'
+  );
+
+  const secondaryTree = applyVariantLibraryPresetInTree(
+    outlineTree,
+    ['btn-1'],
+    'secondary'
+  );
+  assert.equal(secondaryTree['btn-1'].variant, 'secondary');
+  assert.ok((secondaryTree['btn-1'].props.className || '').includes('bg-slate-100'));
+
+  const pillTree = applyVariantLibraryPresetInTree(
+    secondaryTree,
+    ['btn-1'],
+    'pill-cta'
+  );
+  assert.equal(pillTree['btn-1'].variant, 'pill-cta');
+  assert.ok((pillTree['btn-1'].props.className || '').includes('rounded-full'));
+  assert.equal((pillTree['btn-1'].props.className || '').includes('rounded-lg'), false);
+
+  // Swap Container structure preset: flex-col -> 2-column grid
+  const gridHeroTree = applyVariantLibraryPresetInTree(
+    INITIAL_NODES,
+    ['hero-1'],
+    'split-two-col'
+  );
+  const gridHeroCls = gridHeroTree['hero-1'].props.className || '';
+  assert.equal(gridHeroTree['hero-1'].variant, 'split-two-col');
+  assert.ok(gridHeroCls.includes('grid'));
+  assert.ok(gridHeroCls.includes('grid-cols-2'));
+  assert.equal(gridHeroCls.includes('flex-col'), false);
+
+  // Locked node is skipped safely
+  const lockedBtn = toggleNodeLockInTree(INITIAL_NODES, 'btn-1');
+  const afterLockedSwap = applyVariantLibraryPresetInTree(
+    lockedBtn,
+    ['btn-1'],
+    'destructive'
+  );
+  assert.equal(afterLockedSwap, lockedBtn);
+
+  // Clear variant resets variant tag to undefined
+  const clearedVariant = applyVariantLibraryPresetInTree(
+    outlineTree,
+    ['btn-1'],
+    ''
+  );
+  assert.equal(clearedVariant['btn-1'].variant, undefined);
+});
+
+test('generateSelectedNodeExportPreview outputs isolated raw JSX and HTML strictly for selected nodes', () => {
+  // Leaf node JSX preview: strictly button, no page wrapper, no sibling text
+  const btnJsx = generateSelectedNodeExportPreview(INITIAL_NODES, ['btn-1'], {
+    format: 'jsx',
+    minified: false,
+  });
+  assert.equal(btnJsx.nodeName, 'Przycisk CTA');
+  assert.equal(btnJsx.nodeType, 'Button');
+  assert.equal(btnJsx.descendantCount, 0);
+  assert.ok(btnJsx.code.startsWith('<button type="button" className="'));
+  assert.ok(btnJsx.code.includes('Rozpocznij projekt</button>'));
+  assert.equal(btnJsx.code.includes('export default function'), false);
+  assert.equal(btnJsx.code.includes('Zbuduj interfejs React wizualnie'), false);
+
+  // Leaf node HTML preview: uses class="..." and excludes <!DOCTYPE html>
+  const btnHtml = generateSelectedNodeExportPreview(INITIAL_NODES, ['btn-1'], {
+    format: 'html',
+    minified: false,
+  });
+  assert.ok(btnHtml.code.startsWith('<button type="button" class="'));
+  assert.equal(btnHtml.code.includes('className='), false);
+  assert.equal(btnHtml.code.includes('<!DOCTYPE html>'), false);
+
+  // Container node preview includes subtree and honors semanticHtml5
+  const heroHtmlSemantic = generateSelectedNodeExportPreview(
+    INITIAL_NODES,
+    ['hero-1'],
+    {
+      format: 'html',
+      minified: false,
+      semanticHtml5: true,
+    }
+  );
+  assert.equal(heroHtmlSemantic.descendantCount, 4);
+  assert.ok(heroHtmlSemantic.code.startsWith('<header class="'));
+  assert.ok(heroHtmlSemantic.code.includes('<h1 class="'));
+  assert.ok(heroHtmlSemantic.code.includes('Rozpocznij projekt</button>'));
+  assert.ok(heroHtmlSemantic.lineCount >= 6);
+
+  // Minified HTML collapses to 1 line
+  const heroHtmlMin = generateSelectedNodeExportPreview(
+    INITIAL_NODES,
+    ['hero-1'],
+    {
+      format: 'html',
+      minified: true,
+      semanticHtml5: false,
+    }
+  );
+  assert.equal(heroHtmlMin.lineCount, 1);
+  assert.ok(heroHtmlMin.code.startsWith('<div class="'));
+  assert.ok(heroHtmlMin.code.endsWith('</div>'));
+
+  // Multi-select JSX wraps selected nodes in React fragment
+  const multiJsx = generateSelectedNodeExportPreview(
+    INITIAL_NODES,
+    ['heading-1', 'btn-1'],
+    {
+      format: 'jsx',
+      minified: false,
+    }
+  );
+  assert.equal(multiJsx.selectedCount, 2);
+  assert.ok(multiJsx.code.startsWith('<>\n'));
+  assert.ok(multiJsx.code.includes('Zbuduj interfejs React wizualnie'));
+  assert.ok(multiJsx.code.includes('Rozpocznij projekt'));
+  assert.ok(multiJsx.code.endsWith('\n</>'));
+
+  // Markup tokenizer reconstructs line verbatim
+  const sampleLine = '<button type="button" className="px-4">Click</button>';
+  const tokens = tokenizeMarkupLine(sampleLine);
+  assert.equal(tokens.map((t) => t.text).join(''), sampleLine);
+  assert.ok(tokens.some((t) => t.kind === 'tag' && t.text === 'button'));
+  assert.ok(tokens.some((t) => t.kind === 'attr' && t.text === 'className'));
+  assert.ok(tokens.some((t) => t.kind === 'string' && t.text === '"px-4"'));
+});
+
 
 
 

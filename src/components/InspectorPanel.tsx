@@ -8,6 +8,7 @@ import {
   Check,
   Code2,
   Download,
+  FileCode2,
   Files,
   Keyboard,
   LayoutGrid,
@@ -32,6 +33,7 @@ import type {
   NodesMap,
   SeoMetadata,
   TailwindVersion,
+  TargetFramework,
   ThemeVarCategory,
   ThemeVariable,
 } from '../types/editor';
@@ -45,11 +47,13 @@ import { CustomStylesPanel } from './CustomStylesPanel';
 import { DesignLintPanel } from './DesignLintPanel';
 import { DevToolsPanel } from './DevToolsPanel';
 import { ElementMetadataSection } from './ElementMetadataSection';
+import { ExportPreviewPanel } from './ExportPreviewPanel';
 import { GridLayoutPanel } from './GridLayoutPanel';
 import { KeyboardShortcutsPanel } from './KeyboardShortcutsPanel';
 import { SeoPreview } from './SeoPreview';
 import { SitemapGenerator } from './SitemapGenerator';
 import { ThemeUsageDashboard } from './ThemeUsageDashboard';
+import { VariantLibraryDropdown } from './VariantLibraryDropdown';
 import type { DesignLintIssue } from '../utils/designLint';
 import {
   ALIGN_ITEMS_CLASSES,
@@ -66,7 +70,6 @@ import {
   TRANSITION_PROPERTY_CLASSES,
   applySmartLayoutClasses,
   detectMatchingThemePresetId,
-  getComponentVariants,
   getSharedGroupTokenAcrossNodes,
   getSharedSpacingValueAcrossNodes,
   getSharedTextColorAcrossNodes,
@@ -150,6 +153,7 @@ interface InspectorPanelProps {
   onSetNodeHtmlAttr: (nodeId: string, attrName: string, attrValue: string) => void;
   onRemoveNodeHtmlAttr: (nodeId: string, attrName: string) => void;
   onInsertBlueprint: (blueprint: NodeBlueprint, label: string) => void;
+  targetFramework: TargetFramework;
 }
 
 interface SmartLayoutSuggestion {
@@ -166,6 +170,7 @@ function loadInitialInspectorTab(): InspectorTab {
       saved === 'properties' ||
       saved === 'grid-layout' ||
       saved === 'custom-styles' ||
+      saved === 'export-preview' ||
       saved === 'devtools' ||
       saved === 'shortcuts'
     ) {
@@ -366,6 +371,7 @@ export function InspectorPanel({
   onSetNodeHtmlAttr,
   onRemoveNodeHtmlAttr,
   onInsertBlueprint,
+  targetFramework,
 }: InspectorPanelProps) {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>(
     loadInitialInspectorTab
@@ -680,20 +686,20 @@ export function InspectorPanel({
       <div
         role="tablist"
         aria-label="Tryb inspektora"
-        className="grid grid-cols-5 p-1 gap-0.5 border-b border-slate-100 bg-slate-50/70 shrink-0"
+        className="grid grid-cols-3 p-1.5 gap-1 border-b border-slate-100 bg-slate-50/70 shrink-0"
       >
         <button
           type="button"
           role="tab"
           aria-selected={inspectorTab === 'properties'}
           onClick={() => setInspectorTab('properties')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             inspectorTab === 'properties'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+          <SlidersHorizontal className="w-3 h-3 shrink-0" aria-hidden="true" />
           Właściwości
         </button>
         <button
@@ -701,13 +707,13 @@ export function InspectorPanel({
           role="tab"
           aria-selected={inspectorTab === 'grid-layout'}
           onClick={() => setInspectorTab('grid-layout')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             inspectorTab === 'grid-layout'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+          <LayoutGrid className="w-3 h-3 shrink-0" aria-hidden="true" />
           Grid Layout
         </button>
         <button
@@ -717,27 +723,44 @@ export function InspectorPanel({
           aria-label="Custom Styles"
           aria-selected={inspectorTab === 'custom-styles'}
           onClick={() => setInspectorTab('custom-styles')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             inspectorTab === 'custom-styles'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <Palette className="w-3.5 h-3.5 shrink-0" />
-          Custom Styles
+          <Palette className="w-3 h-3 shrink-0" aria-hidden="true" />
+          Styles
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-testid="tab-export-preview"
+          title="Export Preview — surowy kod HTML/JSX zaznaczonego elementu"
+          aria-label="Export Preview"
+          aria-selected={inspectorTab === 'export-preview'}
+          onClick={() => setInspectorTab('export-preview')}
+          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+            inspectorTab === 'export-preview'
+              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
+          }`}
+        >
+          <FileCode2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+          Export Preview
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={inspectorTab === 'devtools'}
           onClick={() => setInspectorTab('devtools')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             inspectorTab === 'devtools'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <Code2 className="w-3.5 h-3.5 shrink-0" />
+          <Code2 className="w-3 h-3 shrink-0" aria-hidden="true" />
           DevTools
         </button>
         <button
@@ -746,13 +769,13 @@ export function InspectorPanel({
           title="Keyboard Shortcuts"
           aria-selected={inspectorTab === 'shortcuts'}
           onClick={() => setInspectorTab('shortcuts')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-md text-[9.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             inspectorTab === 'shortcuts'
               ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
           }`}
         >
-          <Keyboard className="w-3.5 h-3.5 shrink-0" />
+          <Keyboard className="w-3 h-3 shrink-0" aria-hidden="true" />
           Shortcuts
         </button>
       </div>
@@ -761,6 +784,12 @@ export function InspectorPanel({
         <KeyboardShortcutsPanel
           isFloatingModalOpen={showShortcutsModal}
           onOpenFloatingModal={onToggleShortcutsModal}
+        />
+      ) : inspectorTab === 'export-preview' ? (
+        <ExportPreviewPanel
+          nodes={nodes}
+          selectedIds={activeIds}
+          targetFramework={targetFramework}
         />
       ) : inspectorTab === 'grid-layout' ? (
         <GridLayoutPanel
@@ -866,36 +895,11 @@ export function InspectorPanel({
             </div>
           )}
 
-          {!isMultiSelect &&
-            selectedNode &&
-            (() => {
-              const variants = getComponentVariants(selectedNode.type);
-              if (variants.length === 0) return null;
-              return (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="inspector-node-variant"
-                    className="block text-[11px] font-bold text-slate-500 tracking-wide"
-                  >
-                    Wariant
-                  </label>
-                  <select
-                    id="inspector-node-variant"
-                    aria-label="Wariant komponentu"
-                    value={selectedNode.variant || ''}
-                    onChange={(e) => onChangeVariant(e.target.value)}
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
-                  >
-                    <option value="">Własny / brak</option>
-                    {variants.map((variant) => (
-                      <option key={variant.id} value={variant.id}>
-                        {variant.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              );
-            })()}
+          <VariantLibraryDropdown
+            nodes={nodes}
+            selectedIds={activeIds}
+            onReplaceNodes={onReplaceNodes}
+          />
 
           {!isMultiSelect && selectedId !== 'root' && (
             <div className="grid grid-cols-2 gap-2">

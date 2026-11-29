@@ -169,6 +169,7 @@ export type InspectorTab =
   | 'properties'
   | 'grid-layout'
   | 'custom-styles'
+  | 'export-preview'
   | 'devtools'
   | 'shortcuts';
 

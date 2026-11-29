@@ -784,6 +784,11 @@ export const generateNodeJSXSnippet = (
   nodeId: string
 ): string => buildNodeJSX(nodes, nodeId, '').trimEnd();
 
+export const generateNodeJSXMinifiedSnippet = (
+  nodes: NodesMap,
+  nodeId: string
+): string => buildNodeJSXMinified(nodes, nodeId).trim();
+
 export interface SearchableComponent {
   type: string;
   label: string;

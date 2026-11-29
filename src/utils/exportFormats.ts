@@ -163,6 +163,16 @@ const buildNodeHtml = (
   return '';
 };
 
+export const generateNodeHtmlSnippet = (
+  nodes: NodesMap,
+  nodeId: string,
+  options?: { semanticHtml5?: boolean }
+): string =>
+  buildNodeHtml(nodes, nodeId, '', {
+    semanticHtml5: Boolean(options?.semanticHtml5),
+    usedH1: false,
+  }).trimEnd();
+
 export const generateHtmlExport = (
   nodes: NodesMap,
   themeVars: ThemeVariable[] = [],
