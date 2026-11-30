@@ -1,0 +1,42 @@
+appId: com.reactuistudio.desktop
+productName: React UI Studio
+copyright: Copyright © 2026 React UI Studio
+asar: true
+
+directories:
+  output: release
+  buildResources: electron/resources
+
+files:
+  - dist/**/*
+  - electron/main.cjs
+  - electron/preload.cjs
+  - electron/resources/icon.png
+  - package.json
+
+mac:
+  category: public.app-category.developer-tools
+  icon: electron/resources/icon.png
+  target:
+    - dmg
+    - zip
+
+win:
+  icon: electron/resources/icon.png
+  target:
+    - nsis
+    - portable
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+
+linux:
+  category: Development
+  icon: electron/resources/icon.png
+  maintainer: React UI Studio <support@reactuistudio.local>
+  target:
+    - AppImage
+    - deb

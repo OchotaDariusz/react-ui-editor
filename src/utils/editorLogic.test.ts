@@ -3785,3 +3785,160 @@ test('Global Animations helpers summarize entrance animations across the canvas 
   assert.ok(summary.nodeIds.includes('btn-1'));
 });
 
+test('electronBridge validates URLs, sanitizes filenames, routes saves through Electron or browser fallback, and enforces native Electron build security config', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    buildElectronSaveFilters,
+    isElectronRuntime,
+    openProjectFileNative,
+    sanitizeElectronFilename,
+    saveFileWithNativeFallback,
+    subscribeToElectronMenuActions,
+    validateExternalUrl,
+  } = await import('./electronBridge.ts');
+
+  // Web mode detection
+  assert.equal(isElectronRuntime({}), false);
+  assert.equal(isElectronRuntime(null), false);
+
+  // External URL protocol allowlist (http/https only)
+  assert.equal(
+    validateExternalUrl('https://react.dev/learn'),
+    'https://react.dev/learn'
+  );
+  assert.equal(
+    validateExternalUrl('http://localhost:3000'),
+    'http://localhost:3000/'
+  );
+  assert.equal(validateExternalUrl('javascript:alert(1)'), null);
+  assert.equal(validateExternalUrl('file:///etc/passwd'), null);
+  assert.equal(validateExternalUrl('data:text/html,<h1>x</h1>'), null);
+
+  // Filename sanitization strips directory traversal and enforces allowlisted extensions
+  assert.equal(
+    sanitizeElectronFilename('../../etc/passwd.exe', 'json'),
+    'passwd.json'
+  );
+  assert.equal(
+    sanitizeElectronFilename('My Landing Page.html'),
+    'My-Landing-Page.html'
+  );
+  assert.equal(
+    sanitizeElectronFilename('...evil<>name.jsx'),
+    'evil--name.jsx'
+  );
+
+  // Save filters include matched extension first
+  const filters = buildElectronSaveFilters('project.json');
+  assert.deepEqual(filters[0].extensions, ['json']);
+  assert.ok(filters[1].extensions.includes('tsx'));
+
+  // Browser fallback path when not in Electron
+  let fallbackCalledWith: { content: string; fileName: string; mimeType: string } | null =
+    null;
+  const webResult = await saveFileWithNativeFallback(
+    '<div>hello</div>',
+    'demo.html',
+    'text/html',
+    (content, fileName, mimeType) => {
+      fallbackCalledWith = { content, fileName, mimeType };
+    },
+    {}
+  );
+  assert.equal(webResult.saved, true);
+  assert.equal(fallbackCalledWith?.fileName, 'demo.html');
+
+  // Electron IPC path when window.electronStudio is present
+  let ipcPayload: { content: string; defaultFileName: string } | null = null;
+  let capturedMenuCb: ((action: import('../types/electron').ElectronMenuAction) => void) | null =
+    null;
+  const mockBridge: import('../types/electron').ElectronStudioBridge = {
+    isElectron: true,
+    platform: 'linux',
+    getRuntimeInfo: async () => ({
+      isElectron: true,
+      appName: 'React UI Studio',
+      appVersion: '1.0.0',
+      platform: 'linux',
+      arch: 'x64',
+      electronVersion: '45.5.0',
+      chromeVersion: '136.0.0',
+      nodeVersion: '22.0.0',
+    }),
+    saveFile: async (payload) => {
+      ipcPayload = payload;
+      return { saved: true, fileName: payload.defaultFileName };
+    },
+    openProjectFile: async () => ({
+      opened: true,
+      fileName: 'design.json',
+      content: '{"version":1}',
+    }),
+    openExternalUrl: async () => ({ opened: true }),
+    onMenuAction: (cb) => {
+      capturedMenuCb = cb;
+      return () => {
+        capturedMenuCb = null;
+      };
+    },
+  };
+
+  assert.equal(isElectronRuntime({ electronStudio: mockBridge }), true);
+  let fallbackRanInElectron = false;
+  const nativeSaveResult = await saveFileWithNativeFallback(
+    'export default function App() {}',
+    '../App.tsx',
+    'text/typescript',
+    () => {
+      fallbackRanInElectron = true;
+    },
+    { electronStudio: mockBridge }
+  );
+  assert.equal(nativeSaveResult.saved, true);
+  assert.equal(fallbackRanInElectron, false);
+  assert.equal(ipcPayload?.defaultFileName, 'App.tsx');
+
+  const opened = await openProjectFileNative({ electronStudio: mockBridge });
+  assert.equal(opened.opened, true);
+  assert.equal(opened.fileName, 'design.json');
+
+  const receivedActions: string[] = [];
+  const unsubscribe = subscribeToElectronMenuActions(
+    (action) => receivedActions.push(action),
+    { electronStudio: mockBridge }
+  );
+  capturedMenuCb?.('save-project');
+  capturedMenuCb?.('toggle-theme');
+  assert.deepEqual(receivedActions, ['save-project', 'toggle-theme']);
+  unsubscribe();
+  assert.equal(capturedMenuCb, null);
+
+  // Verify native Electron build files & security hardening flags exist on disk
+  const rootDir = path.resolve(process.cwd());
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'electron/main.cjs'), 'utf8');
+  const preloadSrc = fs.readFileSync(
+    path.join(rootDir, 'electron/preload.cjs'),
+    'utf8'
+  );
+  const builderCfg = fs.readFileSync(
+    path.join(rootDir, 'electron-builder.yml'),
+    'utf8'
+  );
+  const pkgJson = JSON.parse(
+    fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')
+  );
+
+  assert.ok(mainSrc.includes('contextIsolation: true'));
+  assert.ok(mainSrc.includes('nodeIntegration: false'));
+  assert.ok(mainSrc.includes('sandbox: true'));
+  assert.ok(mainSrc.includes('setWindowOpenHandler'));
+  assert.ok(preloadSrc.includes('contextBridge.exposeInMainWorld'));
+  assert.ok(builderCfg.includes('productName: React UI Studio'));
+  assert.ok(fs.existsSync(path.join(rootDir, 'electron/resources/icon.png')));
+  assert.equal(pkgJson.main, 'electron/main.cjs');
+  assert.ok(typeof pkgJson.scripts['electron:build'] === 'string');
+  assert.ok(typeof pkgJson.scripts['electron:pack'] === 'string');
+});
+
+

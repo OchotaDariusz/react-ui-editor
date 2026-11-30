@@ -118,6 +118,10 @@ import {
   generateStaticSvgExport,
   type CodePreviewFormat,
 } from './utils/exportFormats';
+import {
+  openProjectFileNative,
+  subscribeToElectronMenuActions,
+} from './utils/electronBridge';
 import { buildArbitraryGridCssRules } from './utils/gridLayout';
 import { exportCanvasElementAsPdf } from './utils/pdfExport';
 import {
@@ -1843,6 +1847,63 @@ export default function App() {
     window.addEventListener('keydown', onGlobalSaveKey);
     return () => window.removeEventListener('keydown', onGlobalSaveKey);
   }, [handleQuickSaveProject]);
+
+  useEffect(() => {
+    return subscribeToElectronMenuActions((action) => {
+      switch (action) {
+        case 'open-projects':
+          setProjectsModalOpen(true);
+          break;
+        case 'open-project-file':
+          void openProjectFileNative().then((result) => {
+            if (result.opened && typeof result.content === 'string') {
+              handleImportProjectFile(result.content);
+            }
+          });
+          break;
+        case 'save-project':
+          handleQuickSaveProject();
+          break;
+        case 'export-react':
+          handleExportFormat('react');
+          break;
+        case 'export-html':
+          handleExportFormat('html');
+          break;
+        case 'export-svg':
+          handleExportFormat('svg');
+          break;
+        case 'undo':
+          handleUndo();
+          break;
+        case 'redo':
+          handleRedo();
+          break;
+        case 'toggle-code':
+          setShowCode((prev) => !prev);
+          break;
+        case 'toggle-theme':
+          handleToggleThemeMode();
+          break;
+        case 'zoom-in':
+          setZoom((z) => stepZoom(z, 'in'));
+          break;
+        case 'zoom-out':
+          setZoom((z) => stepZoom(z, 'out'));
+          break;
+        case 'zoom-reset':
+          setZoom(DEFAULT_ZOOM);
+          break;
+      }
+    });
+  }, [
+    handleQuickSaveProject,
+    handleImportProjectFile,
+    handleExportFormat,
+    handleUndo,
+    handleRedo,
+    handleToggleThemeMode,
+  ]);
 
   const selectedNode = nodes[selectedId];
 

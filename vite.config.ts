@@ -5,7 +5,9 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const isElectronBuild = process.env.ELECTRON_BUILD === 'true';
   return {
+    base: isElectronBuild ? './' : '/',
     plugins: [
       react(),
       tailwindcss(),

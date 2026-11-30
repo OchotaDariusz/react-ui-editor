@@ -9,6 +9,7 @@ import { buildElementCustomStyleCssRules } from './cssEditor';
 import { getBootstrapAssets } from './bootstrapSupport';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { buildUsedAnimationKeyframesCss } from './elementMetadata';
+import { saveFileWithNativeFallback } from './electronBridge';
 
 export type CodePreviewFormat = 'react' | 'html' | 'svg';
 
@@ -686,7 +687,7 @@ export const collectSvgElementsFromDom = (
   return { width, height, elements };
 };
 
-export const downloadTextFile = (
+const triggerBrowserBlobDownload = (
   content: string,
   fileName: string,
   mimeType: string
@@ -704,6 +705,19 @@ export const downloadTextFile = (
   } finally {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+};
+
+export const downloadTextFile = (
+  content: string,
+  fileName: string,
+  mimeType: string
+): void => {
+  void saveFileWithNativeFallback(
+    content,
+    fileName,
+    mimeType,
+    triggerBrowserBlobDownload
+  );
 };
 
 export const exportCanvasElementAsSvg = (
