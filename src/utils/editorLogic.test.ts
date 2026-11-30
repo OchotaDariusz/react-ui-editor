@@ -3835,24 +3835,29 @@ test('electronBridge validates URLs, sanitizes filenames, routes saves through E
   assert.ok(filters[1].extensions.includes('tsx'));
 
   // Browser fallback path when not in Electron
-  let fallbackCalledWith: { content: string; fileName: string; mimeType: string } | null =
-    null;
+  const capture: {
+    fallback: { content: string; fileName: string; mimeType: string } | null;
+    ipcPayload: { content: string; defaultFileName: string } | null;
+    menuCb: ((action: import('../types/electron').ElectronMenuAction) => void) | null;
+  } = {
+    fallback: null,
+    ipcPayload: null,
+    menuCb: null,
+  };
+
   const webResult = await saveFileWithNativeFallback(
     '<div>hello</div>',
     'demo.html',
     'text/html',
     (content, fileName, mimeType) => {
-      fallbackCalledWith = { content, fileName, mimeType };
+      capture.fallback = { content, fileName, mimeType };
     },
     {}
   );
   assert.equal(webResult.saved, true);
-  assert.equal(fallbackCalledWith?.fileName, 'demo.html');
+  assert.equal(capture.fallback?.fileName, 'demo.html');
 
   // Electron IPC path when window.electronStudio is present
-  let ipcPayload: { content: string; defaultFileName: string } | null = null;
-  let capturedMenuCb: ((action: import('../types/electron').ElectronMenuAction) => void) | null =
-    null;
   const mockBridge: import('../types/electron').ElectronStudioBridge = {
     isElectron: true,
     platform: 'linux',
@@ -3867,7 +3872,7 @@ test('electronBridge validates URLs, sanitizes filenames, routes saves through E
       nodeVersion: '22.0.0',
     }),
     saveFile: async (payload) => {
-      ipcPayload = payload;
+      capture.ipcPayload = payload;
       return { saved: true, fileName: payload.defaultFileName };
     },
     openProjectFile: async () => ({
@@ -3877,9 +3882,9 @@ test('electronBridge validates URLs, sanitizes filenames, routes saves through E
     }),
     openExternalUrl: async () => ({ opened: true }),
     onMenuAction: (cb) => {
-      capturedMenuCb = cb;
+      capture.menuCb = cb;
       return () => {
-        capturedMenuCb = null;
+        capture.menuCb = null;
       };
     },
   };
@@ -3897,7 +3902,7 @@ test('electronBridge validates URLs, sanitizes filenames, routes saves through E
   );
   assert.equal(nativeSaveResult.saved, true);
   assert.equal(fallbackRanInElectron, false);
-  assert.equal(ipcPayload?.defaultFileName, 'App.tsx');
+  assert.equal(capture.ipcPayload?.defaultFileName, 'App.tsx');
 
   const opened = await openProjectFileNative({ electronStudio: mockBridge });
   assert.equal(opened.opened, true);
@@ -3908,11 +3913,11 @@ test('electronBridge validates URLs, sanitizes filenames, routes saves through E
     (action) => receivedActions.push(action),
     { electronStudio: mockBridge }
   );
-  capturedMenuCb?.('save-project');
-  capturedMenuCb?.('toggle-theme');
+  capture.menuCb?.('save-project');
+  capture.menuCb?.('toggle-theme');
   assert.deepEqual(receivedActions, ['save-project', 'toggle-theme']);
   unsubscribe();
-  assert.equal(capturedMenuCb, null);
+  assert.equal(capture.menuCb, null);
 
   // Verify native Electron build files & security hardening flags exist on disk
   const rootDir = path.resolve(process.cwd());

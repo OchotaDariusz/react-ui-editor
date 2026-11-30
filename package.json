@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "description": "React UI Studio — Visual React & Tailwind CSS UI Builder",
+  "author": "React UI Studio",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
