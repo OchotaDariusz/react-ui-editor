@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard } from 'lucide-react';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
+import { AutoSaveToast } from './components/AutoSaveToast';
 import { CanvasBreadcrumb } from './components/CanvasBreadcrumb';
 import { CanvasNode } from './components/CanvasNode';
 import { CanvasRulers } from './components/CanvasRulers';
 import { CodeExportView } from './components/CodeExportView';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { EditorToolbar } from './components/EditorToolbar';
+import { FigmaModal, type FigmaModalTab } from './components/FigmaModal';
 import { InspectorPanel } from './components/InspectorPanel';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -15,6 +17,28 @@ import { ProjectLibraryModal } from './components/ProjectLibraryModal';
 import { ResponsivePreview } from './components/ResponsivePreview';
 import { SmartGuidesOverlay } from './components/SmartGuidesOverlay';
 import { WebpageImportModal } from './components/WebpageImportModal';
+import {
+  exportCanvasToFigmaDocument,
+  type FigmaImportResult,
+} from './utils/figmaBridge';
+import {
+  applyPageTemplateToTree,
+  createCustomPageTemplateFromCanvas,
+  loadCustomPageTemplates,
+  saveCustomPageTemplates,
+  type CustomPageTemplateRecord,
+  type TemplateInsertMode,
+} from './utils/pageTemplates';
+import { applyAutoLayoutToContainerInTree } from './utils/autoLayout';
+import {
+  applyAccessibilityIssueFix,
+  applyStyleClipboardToNodes,
+  commitInlineNodeContent,
+  extractStyleClipboardPayload,
+  runAccessibilityAudit,
+  type CommandPaletteItem,
+  type StyleClipboardPayload,
+} from './utils/studioEnhancements';
 import {
   ASSETS_STORAGE_KEY,
   COMPONENT_HISTORY_STORAGE_KEY,
@@ -54,8 +78,17 @@ import type {
   ThemeMode,
   ThemeVarCategory,
   ThemeVariable,
+  UiGraphicFramework,
   ViewportMode,
 } from './types/editor';
+import {
+  adaptNewlyCreatedNodesToFramework,
+  buildCanvasFrameworkScopedCss,
+  convertCanvasTreeToFramework,
+  convertSingleNodeToFramework,
+  loadSavedUiGraphicFramework,
+  persistUiGraphicFramework,
+} from './utils/uiFrameworkEngine';
 import {
   DEFAULT_ZOOM,
   addCardPresetToTree,
@@ -86,6 +119,7 @@ import {
   moveNodeRelativeToTarget,
   normalizeRecentSearchesStorage,
   prependComponentHistory,
+  reconcileSelectionWithTree,
   recordRecentComponentSearch,
   refreshAddedComponentHistoryEntry,
   reinsertComponentFromHistory,
@@ -97,8 +131,17 @@ import {
   updateNodeInTree,
   type DropPosition,
 } from './utils/editorLogic';
+import { useTemporaryFlag } from './hooks/useTemporaryFlag';
+import {
+  readStoredBoolean,
+  readStoredJson,
+  readStoredString,
+  writeStoredJson,
+  writeStoredString,
+} from './utils/storage';
 import {
   AUTO_SAVE_INTERVAL_MS,
+  AUTO_SAVE_TOAST_DURATION_MS,
   createAutoSaveController,
 } from './utils/autoSave';
 import {
@@ -135,6 +178,7 @@ import {
 } from './utils/nodeComments';
 import {
   BOOTSTRAP_VERSION_STORAGE_KEY,
+  buildBootstrapPlainHtmlDocument,
 } from './utils/bootstrapSupport';
 import {
   DEFAULT_SHARED_THEME_CSS,
@@ -147,6 +191,7 @@ import {
   MATERIAL_ENABLE_MD2_STORAGE_KEY,
   MATERIAL_ENABLE_MD3_STORAGE_KEY,
   buildConditionalPlainHtmlDocument,
+  generateMuiReactJsxExport,
   updateNodeMaterialMetaInTree,
 } from './utils/materialSupport';
 import type { WebpageImportResult } from './utils/webpageImporter';
@@ -185,149 +230,98 @@ import {
 } from './utils/alignAndLock';
 
 function loadInitialHistory(): HistoryState {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved) as NodesMap;
-      if (parsed && parsed.root) {
-        return { past: [], present: parsed, future: [] };
-      }
-    }
-  } catch {
-    // Ignore localStorage parse/access errors
-  }
-  return { past: [], present: INITIAL_NODES, future: [] };
+  const saved = readStoredJson<NodesMap | null>(STORAGE_KEY, null, (parsed) =>
+    parsed && typeof parsed === 'object' && 'root' in parsed
+      ? (parsed as NodesMap)
+      : null
+  );
+  return { past: [], present: saved ?? INITIAL_NODES, future: [] };
 }
 
 function loadInitialThemeVars(): ThemeVariable[] {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved) as ThemeVariable[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch {
-    // Ignore localStorage parse/access errors
-  }
-  return DEFAULT_THEME_VARS;
+  return readStoredJson<ThemeVariable[]>(
+    THEME_STORAGE_KEY,
+    DEFAULT_THEME_VARS,
+    (parsed) =>
+      Array.isArray(parsed) && parsed.length > 0
+        ? (parsed as ThemeVariable[])
+        : null
+  );
 }
 
 function loadInitialSeoMetadata(): SeoMetadata {
-  try {
-    const saved = localStorage.getItem(SEO_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved) as Partial<SeoMetadata>;
-      if (parsed && typeof parsed === 'object') {
-        return {
-          title: typeof parsed.title === 'string' ? parsed.title : '',
-          description:
-            typeof parsed.description === 'string' ? parsed.description : '',
-          canonicalUrl:
-            typeof parsed.canonicalUrl === 'string' ? parsed.canonicalUrl : '',
-        };
-      }
+  return readStoredJson<SeoMetadata>(
+    SEO_STORAGE_KEY,
+    DEFAULT_SEO_METADATA,
+    (parsed) => {
+      if (!parsed || typeof parsed !== 'object') return null;
+      const obj = parsed as Partial<SeoMetadata>;
+      return {
+        title: typeof obj.title === 'string' ? obj.title : '',
+        description:
+          typeof obj.description === 'string' ? obj.description : '',
+        canonicalUrl:
+          typeof obj.canonicalUrl === 'string' ? obj.canonicalUrl : '',
+      };
     }
-  } catch {
-    // Ignore localStorage parse/access errors
-  }
-  return DEFAULT_SEO_METADATA;
+  );
 }
 
 function loadInitialComponentHistory(): ComponentHistoryEntry[] {
-  try {
-    const saved = localStorage.getItem(COMPONENT_HISTORY_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved) as ComponentHistoryEntry[];
-      if (Array.isArray(parsed)) {
-        return parsed.filter(
-          (item) =>
-            item &&
-            typeof item.historyId === 'string' &&
-            item.snapshot &&
-            typeof item.snapshot === 'object'
-        );
-      }
-    }
-  } catch {
-    // Ignore localStorage parse/access errors
-  }
-  return [];
+  return readStoredJson<ComponentHistoryEntry[]>(
+    COMPONENT_HISTORY_STORAGE_KEY,
+    [],
+    (parsed) =>
+      Array.isArray(parsed)
+        ? parsed.filter(
+            (item): item is ComponentHistoryEntry =>
+              Boolean(item) &&
+              typeof item.historyId === 'string' &&
+              Boolean(item.snapshot) &&
+              typeof item.snapshot === 'object'
+          )
+        : null
+  );
 }
 
 function loadInitialRecentSearches(): RecentComponentSearch[] {
-  try {
-    const saved = localStorage.getItem(RECENT_SEARCHES_STORAGE_KEY);
-    if (saved) {
-      return normalizeRecentSearchesStorage(JSON.parse(saved), 5);
-    }
-  } catch {
-    // Ignore localStorage parse/access errors
-  }
-  return [];
-}
-
-function loadInitialBooleanFlag(key: string, fallback = false): boolean {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw === 'true') return true;
-    if (raw === 'false') return false;
-  } catch {
-    // Ignore localStorage access errors
-  }
-  return fallback;
+  return readStoredJson<RecentComponentSearch[]>(
+    RECENT_SEARCHES_STORAGE_KEY,
+    [],
+    (parsed) => normalizeRecentSearchesStorage(parsed, 5)
+  );
 }
 
 function loadInitialSavedComponents(): SavedComponentEntry[] {
-  try {
-    const saved = localStorage.getItem(SAVED_COMPONENTS_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved) as SavedComponentEntry[];
-      if (Array.isArray(parsed)) {
-        return parsed.filter(
-          (item) =>
-            item &&
-            typeof item.id === 'string' &&
-            typeof item.name === 'string' &&
-            item.snapshot &&
-            typeof item.snapshot === 'object'
-        );
-      }
-    }
-  } catch {
-    // Ignore localStorage parse/access errors
-  }
-  return [];
+  return readStoredJson<SavedComponentEntry[]>(
+    SAVED_COMPONENTS_STORAGE_KEY,
+    [],
+    (parsed) =>
+      Array.isArray(parsed)
+        ? parsed.filter(
+            (item): item is SavedComponentEntry =>
+              Boolean(item) &&
+              typeof item.id === 'string' &&
+              typeof item.name === 'string' &&
+              Boolean(item.snapshot) &&
+              typeof item.snapshot === 'object'
+          )
+        : null
+  );
 }
 
 function loadInitialAssets(): ImportedAsset[] {
-  try {
-    const saved = localStorage.getItem(ASSETS_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved) as ImportedAsset[];
-      if (Array.isArray(parsed)) {
-        return parsed.filter(
-          (item) =>
-            item &&
+  return readStoredJson<ImportedAsset[]>(ASSETS_STORAGE_KEY, [], (parsed) =>
+    Array.isArray(parsed)
+      ? parsed.filter(
+          (item): item is ImportedAsset =>
+            Boolean(item) &&
             typeof item.id === 'string' &&
             typeof item.name === 'string' &&
             typeof item.dataUrl === 'string'
-        );
-      }
-    }
-  } catch {
-    // Ignore localStorage parse/access errors
-  }
-  return [];
-}
-
-function loadInitialShortcutsModal(): boolean {
-  try {
-    return localStorage.getItem(SHORTCUTS_MODAL_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
+        )
+      : null
+  );
 }
 
 export default function App() {
@@ -358,13 +352,13 @@ export default function App() {
   const [zoom, setZoom] = useState<number>(DEFAULT_ZOOM);
   const [showGuides, setShowGuides] = useState<boolean>(false);
   const [showRulers, setShowRulers] = useState<boolean>(() =>
-    loadInitialBooleanFlag(RULERS_VISIBLE_STORAGE_KEY, false)
+    readStoredBoolean(RULERS_VISIBLE_STORAGE_KEY, false)
   );
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState<boolean>(() =>
-    loadInitialBooleanFlag(LEFT_SIDEBAR_COLLAPSED_STORAGE_KEY, false)
+    readStoredBoolean(LEFT_SIDEBAR_COLLAPSED_STORAGE_KEY, false)
   );
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState<boolean>(() =>
-    loadInitialBooleanFlag(RIGHT_SIDEBAR_COLLAPSED_STORAGE_KEY, false)
+    readStoredBoolean(RIGHT_SIDEBAR_COLLAPSED_STORAGE_KEY, false)
   );
   const [previewMode, setPreviewMode] = useState<boolean>(false);
   const [previewRuntimeMode, setPreviewRuntimeMode] = useState<
@@ -375,16 +369,20 @@ export default function App() {
   const [targetFramework, setTargetFramework] = useState<TargetFramework>(
     loadSavedTargetFramework
   );
+  const [uiFramework, setUiFramework] = useState<UiGraphicFramework>(
+    loadSavedUiGraphicFramework
+  );
   const [codeExportFormat, setCodeExportFormat] = useState<CodePreviewFormat>(
     () => (loadSavedTargetFramework() === 'html5' ? 'html' : 'react')
   );
   const [activeSmartGuides, setActiveSmartGuides] =
     useState<ActiveSmartGuidesState | null>(null);
   const [isJsxPrettier, setIsJsxPrettier] = useState<boolean>(true);
-  const [copied, setCopied] = useState<boolean>(false);
-  const [copiedJson, setCopiedJson] = useState<boolean>(false);
+  const [copied, triggerCopied] = useTemporaryFlag(2000);
+  const [copiedJson, triggerCopiedJson] = useTemporaryFlag(2000);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
-  const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [confirmReset, triggerConfirmReset, clearConfirmReset] =
+    useTemporaryFlag(3000);
   const [layerSearchQuery, setLayerSearchQuery] = useState<string>('');
   const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(
     null
@@ -392,15 +390,10 @@ export default function App() {
   const [webpageImportOpen, setWebpageImportOpen] = useState<boolean>(false);
   const [themeMode, setThemeMode] = useState<ThemeMode>(loadSavedThemeMode);
   const [globalAnimationsEnabled, setGlobalAnimationsEnabled] = useState<boolean>(
-    () => {
-      try {
-        return parseStoredGlobalAnimationsFlag(
-          localStorage.getItem(GLOBAL_ANIMATIONS_STORAGE_KEY)
-        );
-      } catch {
-        return true;
-      }
-    }
+    () =>
+      parseStoredGlobalAnimationsFlag(
+        readStoredString(GLOBAL_ANIMATIONS_STORAGE_KEY, '')
+      )
   );
   const [savedProjects, setSavedProjects] = useState<SavedProjectRecord[]>(
     loadSavedProjectsFromStorage
@@ -409,48 +402,60 @@ export default function App() {
     loadActiveProjectId
   );
   const [projectsModalOpen, setProjectsModalOpen] = useState<boolean>(false);
-  const [projectSavedFlash, setProjectSavedFlash] = useState<boolean>(false);
-  const [tailwindVersion, setTailwindVersion] = useState<TailwindVersion>(() => {
-    try {
-      const saved = localStorage.getItem(TAILWIND_VERSION_STORAGE_KEY);
-      if (saved === 'v3' || saved === 'v4') return saved;
-    } catch {
-      // Ignore
-    }
-    return 'v4';
-  });
-  const [bootstrapVersion, setBootstrapVersion] = useState<BootstrapVersion>(() => {
-    try {
-      const saved = localStorage.getItem(BOOTSTRAP_VERSION_STORAGE_KEY);
-      if (saved === '4.6.2' || saved === '5.2.3') return saved;
-    } catch {
-      // Ignore
-    }
-    return '5.2.3';
-  });
+  const [projectSavedFlash, flashProjectSaved] = useTemporaryFlag(1800);
+  const [tailwindVersion, setTailwindVersion] = useState<TailwindVersion>(() =>
+    readStoredString<TailwindVersion>(TAILWIND_VERSION_STORAGE_KEY, 'v4', [
+      'v3',
+      'v4',
+    ])
+  );
+  const [bootstrapVersion, setBootstrapVersion] = useState<BootstrapVersion>(
+    () =>
+      readStoredString<BootstrapVersion>(
+        BOOTSTRAP_VERSION_STORAGE_KEY,
+        '5.2.3',
+        ['4.6.2', '5.2.3']
+      )
+  );
   const [enableMd2, setEnableMd2] = useState<boolean>(() =>
-    loadInitialBooleanFlag(MATERIAL_ENABLE_MD2_STORAGE_KEY, false)
+    readStoredBoolean(MATERIAL_ENABLE_MD2_STORAGE_KEY, false)
   );
   const [enableMd3, setEnableMd3] = useState<boolean>(() =>
-    loadInitialBooleanFlag(MATERIAL_ENABLE_MD3_STORAGE_KEY, false)
+    readStoredBoolean(MATERIAL_ENABLE_MD3_STORAGE_KEY, false)
   );
-  const [sharedThemeCss, setSharedThemeCss] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem(THEME_SHARED_CSS_STORAGE_KEY);
-      if (saved !== null) return saved;
-    } catch {
-      // Ignore
-    }
-    return DEFAULT_SHARED_THEME_CSS;
-  });
+  const [sharedThemeCss, setSharedThemeCss] = useState<string>(() =>
+    readStoredString(THEME_SHARED_CSS_STORAGE_KEY, DEFAULT_SHARED_THEME_CSS)
+  );
   const highlightTimerRef = useRef<number | null>(null);
-  const [showShortcutsModal, setShowShortcutsModal] = useState<boolean>(
-    loadInitialShortcutsModal
+  const [showShortcutsModal, setShowShortcutsModal] = useState<boolean>(() =>
+    readStoredBoolean(SHORTCUTS_MODAL_STORAGE_KEY, false)
   );
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [figmaModalOpen, setFigmaModalOpen] = useState<boolean>(false);
+  const [figmaModalTab, setFigmaModalTab] = useState<FigmaModalTab>('export');
+  const [customPageTemplates, setCustomPageTemplates] = useState<
+    CustomPageTemplateRecord[]
+  >(() => loadCustomPageTemplates());
+  const [styleClipboard, setStyleClipboard] =
+    useState<StyleClipboardPayload | null>(null);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const canvasViewportRef = useRef<HTMLDivElement | null>(null);
   const nodesRef = useRef<NodesMap>(nodes);
   nodesRef.current = nodes;
+
+  const [autoSaveToast, setAutoSaveToast] = useState<{
+    visible: boolean;
+    savedAt: number | null;
+  }>({ visible: false, savedAt: null });
+  const autoSaveToastTimerRef = useRef<number | null>(null);
+
+  const dismissAutoSaveToast = useCallback(() => {
+    if (autoSaveToastTimerRef.current !== null) {
+      window.clearTimeout(autoSaveToastTimerRef.current);
+      autoSaveToastTimerRef.current = null;
+    }
+    setAutoSaveToast((prev) => ({ ...prev, visible: false }));
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -461,11 +466,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let initialSnapshot: string | null = null;
+    try {
+      initialSnapshot = JSON.stringify(nodesRef.current);
+    } catch {
+      initialSnapshot = null;
+    }
+
     const controller = createAutoSaveController({
       getNodes: () => nodesRef.current,
       storage: typeof window !== 'undefined' ? window.localStorage : null,
       storageKey: STORAGE_KEY,
       intervalMs: AUTO_SAVE_INTERVAL_MS,
+      initialSerialized: initialSnapshot,
+      onSaved: (_serialized, meta) => {
+        if (!meta.changed) return;
+        setAutoSaveToast({ visible: true, savedAt: meta.savedAt });
+        if (autoSaveToastTimerRef.current !== null) {
+          window.clearTimeout(autoSaveToastTimerRef.current);
+        }
+        autoSaveToastTimerRef.current = window.setTimeout(() => {
+          setAutoSaveToast((prev) => ({ ...prev, visible: false }));
+          autoSaveToastTimerRef.current = null;
+        }, AUTO_SAVE_TOAST_DURATION_MS);
+      },
     });
     controller.start();
 
@@ -485,6 +509,10 @@ export default function App() {
     return () => {
       controller.flush();
       controller.stop();
+      if (autoSaveToastTimerRef.current !== null) {
+        window.clearTimeout(autoSaveToastTimerRef.current);
+        autoSaveToastTimerRef.current = null;
+      }
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handleBeforeUnload);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -492,58 +520,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(themeVars));
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStoredJson(THEME_STORAGE_KEY, themeVars);
   }, [themeVars]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(SEO_STORAGE_KEY, JSON.stringify(seoMetadata));
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStoredJson(SEO_STORAGE_KEY, seoMetadata);
   }, [seoMetadata]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        COMPONENT_HISTORY_STORAGE_KEY,
-        JSON.stringify(componentHistory)
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStoredJson(COMPONENT_HISTORY_STORAGE_KEY, componentHistory);
   }, [componentHistory]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        RECENT_SEARCHES_STORAGE_KEY,
-        JSON.stringify(recentSearches)
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStoredJson(RECENT_SEARCHES_STORAGE_KEY, recentSearches);
   }, [recentSearches]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        SAVED_COMPONENTS_STORAGE_KEY,
-        JSON.stringify(savedComponents)
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStoredJson(SAVED_COMPONENTS_STORAGE_KEY, savedComponents);
   }, [savedComponents]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(ASSETS_STORAGE_KEY, JSON.stringify(assets));
-    } catch {
+    if (!writeStoredJson(ASSETS_STORAGE_KEY, assets)) {
       setAssetStorageError(
         'Przekroczono limit pamięci localStorage. Usuń starsze zasoby przed dodaniem kolejnych.'
       );
@@ -551,85 +548,53 @@ export default function App() {
   }, [assets]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        SHORTCUTS_MODAL_STORAGE_KEY,
-        String(showShortcutsModal)
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStoredString(SHORTCUTS_MODAL_STORAGE_KEY, String(showShortcutsModal));
   }, [showShortcutsModal]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        LEFT_SIDEBAR_COLLAPSED_STORAGE_KEY,
-        String(leftSidebarCollapsed)
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStoredString(
+      LEFT_SIDEBAR_COLLAPSED_STORAGE_KEY,
+      String(leftSidebarCollapsed)
+    );
   }, [leftSidebarCollapsed]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        RIGHT_SIDEBAR_COLLAPSED_STORAGE_KEY,
-        String(rightSidebarCollapsed)
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStoredString(
+      RIGHT_SIDEBAR_COLLAPSED_STORAGE_KEY,
+      String(rightSidebarCollapsed)
+    );
   }, [rightSidebarCollapsed]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(RULERS_VISIBLE_STORAGE_KEY, String(showRulers));
-    } catch {
-      // Ignore storage quota errors
-    }
+    writeStoredString(RULERS_VISIBLE_STORAGE_KEY, String(showRulers));
   }, [showRulers]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(TAILWIND_VERSION_STORAGE_KEY, tailwindVersion);
-    } catch {
-      // Ignore
-    }
+    writeStoredString(TAILWIND_VERSION_STORAGE_KEY, tailwindVersion);
   }, [tailwindVersion]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(BOOTSTRAP_VERSION_STORAGE_KEY, bootstrapVersion);
-    } catch {
-      // Ignore
-    }
+    writeStoredString(BOOTSTRAP_VERSION_STORAGE_KEY, bootstrapVersion);
   }, [bootstrapVersion]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(MATERIAL_ENABLE_MD2_STORAGE_KEY, String(enableMd2));
-    } catch {
-      // Ignore
-    }
+    writeStoredString(MATERIAL_ENABLE_MD2_STORAGE_KEY, String(enableMd2));
   }, [enableMd2]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(MATERIAL_ENABLE_MD3_STORAGE_KEY, String(enableMd3));
-    } catch {
-      // Ignore
-    }
+    writeStoredString(MATERIAL_ENABLE_MD3_STORAGE_KEY, String(enableMd3));
   }, [enableMd3]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(THEME_SHARED_CSS_STORAGE_KEY, sharedThemeCss);
-    } catch {
-      // Ignore
-    }
+    writeStoredString(THEME_SHARED_CSS_STORAGE_KEY, sharedThemeCss);
   }, [sharedThemeCss]);
+
+  useEffect(() => {
+    writeStoredString(
+      GLOBAL_ANIMATIONS_STORAGE_KEY,
+      String(globalAnimationsEnabled)
+    );
+  }, [globalAnimationsEnabled]);
 
   useEffect(() => {
     persistThemeMode(themeMode);
@@ -649,6 +614,20 @@ export default function App() {
   useEffect(() => {
     persistTargetFramework(targetFramework);
   }, [targetFramework]);
+
+  useEffect(() => {
+    persistUiGraphicFramework(uiFramework);
+  }, [uiFramework]);
+
+  useEffect(() => {
+    if (selectedIds.some((id) => !nodes[id])) {
+      const next = reconcileSelectionWithTree(nodes, selectedIds);
+      setSelectedIds(next);
+      if (next.length <= 1 && next[0] === 'root') {
+        setMultiSelectMode(false);
+      }
+    }
+  }, [nodes, selectedIds]);
 
   const commitNodes = useCallback(
     (updater: NodesMap | ((curr: NodesMap) => NodesMap)) => {
@@ -849,52 +828,45 @@ export default function App() {
 
   const handleRecordRecentSearch = useCallback(
     (entry: Omit<RecentComponentSearch, 'timestamp'>) => {
-      setRecentSearches((prev) => {
-        const next = recordRecentComponentSearch(prev, entry);
-        try {
-          localStorage.setItem(RECENT_SEARCHES_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // Ignore storage quota errors
-        }
-        return next;
-      });
+      setRecentSearches((prev) => recordRecentComponentSearch(prev, entry));
     },
     []
   );
 
   const handleRemoveRecentSearch = useCallback(
     (type: RecentComponentSearch['type'], query: string) => {
-      setRecentSearches((prev) => {
-        const next = removeRecentComponentSearch(prev, type, query);
-        try {
-          localStorage.setItem(RECENT_SEARCHES_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // Ignore storage quota errors
-        }
-        return next;
-      });
+      setRecentSearches((prev) => removeRecentComponentSearch(prev, type, query));
     },
     []
   );
 
   const handleClearRecentSearches = useCallback(() => {
     setRecentSearches([]);
-    try {
-      localStorage.setItem(RECENT_SEARCHES_STORAGE_KEY, '[]');
-    } catch {
-      // Ignore storage quota errors
-    }
   }, []);
 
   const handleAddNode = useCallback(
     (type: NodeType) => {
       const result = addNodeToTree(nodes, selectedId, type);
       if (!result.createdId) return;
-      commitNodes(result.nodes);
+      const adaptedNodes = adaptNewlyCreatedNodesToFramework(
+        nodes,
+        result.nodes,
+        uiFramework,
+        { bootstrapVersion, tailwindVersion }
+      );
+      commitNodes(adaptedNodes);
       setSelectedIds([result.createdId]);
-      recordComponentHistory(result.nodes, result.createdId, 'added');
+      recordComponentHistory(adaptedNodes, result.createdId, 'added');
     },
-    [nodes, selectedId, commitNodes, recordComponentHistory]
+    [
+      nodes,
+      selectedId,
+      uiFramework,
+      bootstrapVersion,
+      tailwindVersion,
+      commitNodes,
+      recordComponentHistory,
+    ]
   );
 
   const handleAddIconNode = useCallback(
@@ -911,18 +883,79 @@ export default function App() {
   const handleAddCardPreset = useCallback(() => {
     const result = addCardPresetToTree(nodes, selectedId);
     if (!result.createdId) return;
-    commitNodes(result.nodes);
+    const adaptedNodes = adaptNewlyCreatedNodesToFramework(
+      nodes,
+      result.nodes,
+      uiFramework,
+      { bootstrapVersion, tailwindVersion }
+    );
+    commitNodes(adaptedNodes);
     setSelectedIds([result.createdId]);
-    recordComponentHistory(result.nodes, result.createdId, 'added');
-  }, [nodes, selectedId, commitNodes, recordComponentHistory]);
+    recordComponentHistory(adaptedNodes, result.createdId, 'added');
+  }, [
+    nodes,
+    selectedId,
+    uiFramework,
+    bootstrapVersion,
+    tailwindVersion,
+    commitNodes,
+    recordComponentHistory,
+  ]);
+
+  useEffect(() => {
+    saveCustomPageTemplates(customPageTemplates);
+  }, [customPageTemplates]);
 
   const handleInsertPageTemplate = useCallback(
-    (blueprint: TemplateBlueprintNode) => {
-      const result = insertPageTemplateIntoTree(nodes, selectedId, blueprint);
+    (
+      blueprint: TemplateBlueprintNode,
+      mode: TemplateInsertMode = 'replace',
+      options?: { flattenChildrenOnReplace?: boolean }
+    ) => {
+      const result = applyPageTemplateToTree(
+        nodes,
+        selectedId,
+        blueprint,
+        mode,
+        options
+      );
       if (!result.createdId) return;
       commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
       recordComponentHistory(result.nodes, result.createdId, 'added');
+    },
+    [nodes, selectedId, commitNodes, recordComponentHistory]
+  );
+
+  const handleSaveCurrentPageTemplate = useCallback(
+    (name: string, description: string) => {
+      const record = createCustomPageTemplateFromCanvas(nodes, name, description);
+      if (!record) return;
+      setCustomPageTemplates((prev) => [record, ...prev].slice(0, 30));
+    },
+    [nodes]
+  );
+
+  const handleDeleteCustomPageTemplate = useCallback((id: string) => {
+    setCustomPageTemplates((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const handleApplyFigmaImport = useCallback(
+    (result: FigmaImportResult, mode: 'replace' | 'append') => {
+      const inserted = applyPageTemplateToTree(
+        nodes,
+        selectedId,
+        result.blueprint,
+        mode,
+        { flattenChildrenOnReplace: false }
+      );
+      if (!inserted.createdId) return;
+      commitNodes(inserted.nodes);
+      setSelectedIds([inserted.createdId]);
+      recordComponentHistory(inserted.nodes, inserted.createdId, 'added');
+      if (result.pageTitle) {
+        setSeoMetadata((prev) => ({ ...prev, title: result.pageTitle }));
+      }
     },
     [nodes, selectedId, commitNodes, recordComponentHistory]
   );
@@ -1316,22 +1349,48 @@ export default function App() {
     (nodeType: NodeType, targetId: string, position: DropPosition) => {
       const result = insertNewNodeAtTarget(nodes, nodeType, targetId, position);
       if (!result.createdId) return;
-      commitNodes(result.nodes);
+      const adaptedNodes = adaptNewlyCreatedNodesToFramework(
+        nodes,
+        result.nodes,
+        uiFramework,
+        { bootstrapVersion, tailwindVersion }
+      );
+      commitNodes(adaptedNodes);
       setSelectedIds([result.createdId]);
-      recordComponentHistory(result.nodes, result.createdId, 'added');
+      recordComponentHistory(adaptedNodes, result.createdId, 'added');
     },
-    [nodes, commitNodes, recordComponentHistory]
+    [
+      nodes,
+      uiFramework,
+      bootstrapVersion,
+      tailwindVersion,
+      commitNodes,
+      recordComponentHistory,
+    ]
   );
 
   const handleDropCardPreset = useCallback(
     (targetId: string, position: DropPosition) => {
       const result = insertCardPresetAtTarget(nodes, targetId, position);
       if (!result.createdId) return;
-      commitNodes(result.nodes);
+      const adaptedNodes = adaptNewlyCreatedNodesToFramework(
+        nodes,
+        result.nodes,
+        uiFramework,
+        { bootstrapVersion, tailwindVersion }
+      );
+      commitNodes(adaptedNodes);
       setSelectedIds([result.createdId]);
-      recordComponentHistory(result.nodes, result.createdId, 'added');
+      recordComponentHistory(adaptedNodes, result.createdId, 'added');
     },
-    [nodes, commitNodes, recordComponentHistory]
+    [
+      nodes,
+      uiFramework,
+      bootstrapVersion,
+      tailwindVersion,
+      commitNodes,
+      recordComponentHistory,
+    ]
   );
 
   const handleDeleteSelectedNode = useCallback(() => {
@@ -1431,7 +1490,7 @@ export default function App() {
 
   const handleResizeNode = useCallback(
     (nodeId: string, nextClassName: string, commit: boolean) => {
-      if (isNodeLockedInTree(nodes, nodeId)) return;
+      if (isNodeLockedInTree(nodesRef.current, nodeId)) return;
       if (commit) {
         setHistory((curr) => {
           const baseBeforeResize = preResizeNodesRef.current ?? curr.present;
@@ -1487,8 +1546,87 @@ export default function App() {
     []
   );
 
+  const handleConvertCanvasToFramework = useCallback(
+    (targetFw: UiGraphicFramework) => {
+      const converted = convertCanvasTreeToFramework(nodes, targetFw, {
+        bootstrapVersion,
+        tailwindVersion,
+      });
+      commitNodes(converted.nodes);
+      setThemeVars(converted.themeVars);
+    },
+    [nodes, bootstrapVersion, tailwindVersion, commitNodes]
+  );
+
+  const handleConvertSelectedNodeToFramework = useCallback(
+    (targetFw: UiGraphicFramework) => {
+      const current = nodes[selectedId];
+      if (!current || selectedId === 'root' || current.locked) return;
+      const convertedNode = convertSingleNodeToFramework(
+        current,
+        targetFw,
+        { bootstrapVersion, tailwindVersion },
+        nodes
+      );
+      commitNodes({
+        ...nodes,
+        [selectedId]: convertedNode,
+      });
+    },
+    [nodes, selectedId, bootstrapVersion, tailwindVersion, commitNodes]
+  );
+
+  const handleChangeUiFramework = useCallback(
+    (nextFramework: UiGraphicFramework) => {
+      setUiFramework(nextFramework);
+      const converted = convertCanvasTreeToFramework(nodes, nextFramework, {
+        bootstrapVersion,
+        tailwindVersion,
+      });
+      commitNodes(converted.nodes);
+      setThemeVars(converted.themeVars);
+    },
+    [nodes, bootstrapVersion, tailwindVersion, commitNodes]
+  );
+
+  const handleCommitInlineEdit = useCallback(
+    (nodeId: string, nextContent: string) => {
+      const result = commitInlineNodeContent(nodes, nodeId, nextContent);
+      if (result.changed) {
+        commitNodes(result.nodes);
+      }
+    },
+    [nodes, commitNodes]
+  );
+
+  const handleCopySelectedStyle = useCallback(() => {
+    const node = nodes[selectedId];
+    const payload = extractStyleClipboardPayload(node);
+    if (payload) {
+      setStyleClipboard(payload);
+    }
+  }, [nodes, selectedId]);
+
+  const handlePasteStyleToSelected = useCallback(() => {
+    if (!styleClipboard) return;
+    const result = applyStyleClipboardToNodes(nodes, selectedIds, styleClipboard);
+    if (result.appliedCount > 0) {
+      commitNodes(result.nodes);
+    }
+  }, [nodes, selectedIds, styleClipboard, commitNodes]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === 'p'
+      ) {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       const isEditableInput =
@@ -1524,6 +1662,18 @@ export default function App() {
       }
 
       if (previewMode || showCode) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        handleCopySelectedStyle();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        handlePasteStyleToSelected();
+        return;
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'd') {
         e.preventDefault();
@@ -1568,6 +1718,8 @@ export default function App() {
   }, [
     handleUndo,
     handleRedo,
+    handleCopySelectedStyle,
+    handlePasteStyleToSelected,
     handleDuplicateSelectedNode,
     handleDeleteSelectedNode,
     handleBulkDeleteNodes,
@@ -1582,41 +1734,71 @@ export default function App() {
 
   const handleResetCanvas = useCallback(() => {
     if (!confirmReset) {
-      setConfirmReset(true);
-      window.setTimeout(() => setConfirmReset(false), 3000);
+      triggerConfirmReset();
       return;
     }
     commitNodes(INITIAL_NODES);
     setSelectedIds(['root']);
     setMultiSelectMode(false);
-    setConfirmReset(false);
-  }, [confirmReset, commitNodes]);
+    clearConfirmReset();
+  }, [confirmReset, triggerConfirmReset, clearConfirmReset, commitNodes]);
 
   const generatedCode = useMemo(
     () =>
-      generateReactJSX(
-        nodes,
-        seoMetadata,
-        isJsxPrettier ? 'pretty' : 'minified'
-      ),
-    [nodes, seoMetadata, isJsxPrettier]
+      uiFramework === 'material'
+        ? generateMuiReactJsxExport(nodes, themeVars, isJsxPrettier)
+        : generateReactJSX(
+            nodes,
+            seoMetadata,
+            isJsxPrettier ? 'pretty' : 'minified'
+          ),
+    [uiFramework, nodes, themeVars, seoMetadata, isJsxPrettier]
   );
   const generatedHtml = useMemo(
     () =>
-      generateHtmlExport(nodes, themeVars, seoMetadata, {
-        sharedThemeCss,
-        bootstrapVersion,
-        semanticHtml5: targetFramework === 'html5',
-      }),
-    [nodes, themeVars, seoMetadata, sharedThemeCss, bootstrapVersion, targetFramework]
+      uiFramework === 'bootstrap'
+        ? buildBootstrapPlainHtmlDocument({
+            nodes,
+            bootstrapVersion,
+            themeVars,
+            sharedThemeCss,
+            seo: seoMetadata,
+          })
+        : generateHtmlExport(nodes, themeVars, seoMetadata, {
+            sharedThemeCss,
+            bootstrapVersion,
+            semanticHtml5: targetFramework === 'html5',
+          }),
+    [
+      uiFramework,
+      nodes,
+      themeVars,
+      seoMetadata,
+      sharedThemeCss,
+      bootstrapVersion,
+      targetFramework,
+    ]
   );
   const generatedSvg = useMemo(
     () => generateStaticSvgExport(nodes, themeVars, seoMetadata),
     [nodes, themeVars, seoMetadata]
   );
+  const generatedFigmaJson = useMemo(
+    () =>
+      JSON.stringify(
+        exportCanvasToFigmaDocument(nodes, themeVars, seoMetadata),
+        null,
+        2
+      ),
+    [nodes, themeVars, seoMetadata]
+  );
   const themeCssRules = useMemo(
     () => buildThemeCssRules(themeVars, nodes),
     [themeVars, nodes]
+  );
+  const canvasFrameworkScopedCss = useMemo(
+    () => buildCanvasFrameworkScopedCss(bootstrapVersion, themeVars),
+    [bootstrapVersion, themeVars]
   );
   const arbitraryGridCssRules = useMemo(
     () => buildArbitraryGridCssRules(nodes),
@@ -1648,10 +1830,9 @@ export default function App() {
       if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(payload).catch(() => {});
       }
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      triggerCopied();
     },
-    [generatedCode]
+    [generatedCode, triggerCopied]
   );
 
   const handleCopyTreeJson = useCallback(() => {
@@ -1659,9 +1840,8 @@ export default function App() {
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(jsonPayload).catch(() => {});
     }
-    setCopiedJson(true);
-    window.setTimeout(() => setCopiedJson(false), 2000);
-  }, [nodes]);
+    triggerCopiedJson();
+  }, [nodes, triggerCopiedJson]);
 
   const handleExportPdf = useCallback(async () => {
     const element = canvasViewportRef.current;
@@ -1703,9 +1883,25 @@ export default function App() {
       }
       if (format === 'pdf') {
         void handleExportPdf();
+        return;
+      }
+      if (format === 'figma') {
+        downloadTextFile(
+          generatedFigmaJson,
+          buildExportFileName(seoMetadata.title, 'figma.json'),
+          'application/json;charset=utf-8'
+        );
       }
     },
-    [generatedHtml, generatedCode, seoMetadata, nodes, themeVars, handleExportPdf]
+    [
+      generatedHtml,
+      generatedCode,
+      generatedFigmaJson,
+      seoMetadata,
+      nodes,
+      themeVars,
+      handleExportPdf,
+    ]
   );
 
   const activeProject = useMemo(
@@ -1715,11 +1911,6 @@ export default function App() {
 
   const handleToggleThemeMode = useCallback(() => {
     setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
-
-  const flashProjectSaved = useCallback(() => {
-    setProjectSavedFlash(true);
-    window.setTimeout(() => setProjectSavedFlash(false), 1800);
   }, []);
 
   const handleSaveProject = useCallback(
@@ -1732,27 +1923,27 @@ export default function App() {
       description: string;
       asNew: boolean;
     }) => {
-      setSavedProjects((prev) => {
-        const { projects, saved } = upsertSavedProject(prev, {
-          id: asNew ? null : activeProjectId,
-          name,
-          description,
-          nodes,
-          themeVars,
-          seoMeta: seoMetadata,
-          sharedThemeCss,
-          tailwindVersion,
-          bootstrapVersion,
-          enableMd2,
-          enableMd3,
-          targetFramework,
-        });
-        setActiveProjectId(saved.id);
-        return projects;
+      const { projects, saved } = upsertSavedProject(savedProjects, {
+        id: asNew ? null : activeProjectId,
+        name,
+        description,
+        nodes,
+        themeVars,
+        seoMeta: seoMetadata,
+        sharedThemeCss,
+        tailwindVersion,
+        bootstrapVersion,
+        enableMd2,
+        enableMd3,
+        targetFramework,
+        uiFramework,
       });
+      setSavedProjects(projects);
+      setActiveProjectId(saved.id);
       flashProjectSaved();
     },
     [
+      savedProjects,
       activeProjectId,
       nodes,
       themeVars,
@@ -1763,6 +1954,7 @@ export default function App() {
       enableMd2,
       enableMd3,
       targetFramework,
+      uiFramework,
       flashProjectSaved,
     ]
   );
@@ -1792,6 +1984,15 @@ export default function App() {
     const nextFw: TargetFramework =
       project.targetFramework === 'html5' ? 'html5' : 'react';
     setTargetFramework(nextFw);
+    const nextUiFw: UiGraphicFramework =
+      project.uiFramework === 'bootstrap' ||
+      project.uiFramework === 'material' ||
+      project.uiFramework === 'tailwind'
+        ? project.uiFramework
+        : project.enableMd3 || project.enableMd2
+          ? 'material'
+          : 'tailwind';
+    setUiFramework(nextUiFw);
     setCodeExportFormat(nextFw === 'html5' ? 'html' : 'react');
     setActiveProjectId(project.id);
     setSelectedIds(['root']);
@@ -1905,6 +2106,108 @@ export default function App() {
     handleToggleThemeMode,
   ]);
 
+  const handleExecuteCommand = useCallback(
+    (item: CommandPaletteItem) => {
+      if (item.targetNodeId) {
+        handleSelectLayerSearchResult(item.targetNodeId);
+        return;
+      }
+      switch (item.id) {
+        case 'cmd:add-container':
+          handleAddNode('Container');
+          break;
+        case 'cmd:add-grid':
+          handleAddNode('Grid');
+          break;
+        case 'cmd:add-heading':
+          handleAddNode('Heading');
+          break;
+        case 'cmd:add-button':
+          handleAddNode('Button');
+          break;
+        case 'cmd:add-card-preset':
+          handleAddCardPreset();
+          break;
+        case 'cmd:copy-style':
+          handleCopySelectedStyle();
+          break;
+        case 'cmd:paste-style':
+          handlePasteStyleToSelected();
+          break;
+        case 'cmd:duplicate-node':
+          handleDuplicateSelectedNode();
+          break;
+        case 'cmd:auto-layout': {
+          const next = applyAutoLayoutToContainerInTree(nodes, selectedId);
+          if (next !== nodes) {
+            commitNodes(next);
+          }
+          break;
+        }
+        case 'cmd:fix-all-lint': {
+          handleFixAllDesignLint();
+          const a11yReport = runAccessibilityAudit(nodes, themeVars);
+          if (a11yReport.issues.length > 0) {
+            let next = nodes;
+            for (const issue of a11yReport.issues) {
+              next = applyAccessibilityIssueFix(next, issue);
+            }
+            commitNodes(next);
+          }
+          break;
+        }
+        case 'cmd:toggle-preview':
+          setPreviewMode((p) => !p);
+          setResponsivePreview(false);
+          setShowCode(false);
+          break;
+        case 'cmd:toggle-responsive':
+          setResponsivePreview((r) => !r);
+          setShowCode(false);
+          break;
+        case 'cmd:toggle-rulers':
+          setShowRulers((r) => !r);
+          break;
+        case 'cmd:toggle-dark-mode':
+          handleToggleThemeMode();
+          break;
+        case 'cmd:toggle-animations':
+          setGlobalAnimationsEnabled((prev) => !prev);
+          break;
+        case 'cmd:export-react':
+          handleExportFormat('react');
+          break;
+        case 'cmd:export-html':
+          handleExportFormat('html');
+          break;
+        case 'cmd:export-svg':
+          handleExportFormat('svg');
+          break;
+        case 'cmd:open-projects':
+          setProjectsModalOpen(true);
+          break;
+        case 'cmd:open-webpage-import':
+          setWebpageImportOpen(true);
+          break;
+      }
+    },
+    [
+      handleSelectLayerSearchResult,
+      handleAddNode,
+      handleAddCardPreset,
+      handleCopySelectedStyle,
+      handlePasteStyleToSelected,
+      handleDuplicateSelectedNode,
+      nodes,
+      selectedId,
+      commitNodes,
+      handleFixAllDesignLint,
+      themeVars,
+      handleToggleThemeMode,
+      handleExportFormat,
+    ]
+  );
+
   const selectedNode = nodes[selectedId];
 
   const viewportWidthClass =
@@ -1917,6 +2220,11 @@ export default function App() {
   return (
     <DndProvider backend={HTML5Backend}>
       {themeCssRules && <style id="editor-theme-vars">{themeCssRules}</style>}
+      {canvasFrameworkScopedCss && (
+        <style id="editor-canvas-framework-css">
+          {canvasFrameworkScopedCss}
+        </style>
+      )}
       {sharedThemeCss.trim() && (
         <style id="editor-shared-theme-css">{sharedThemeCss}</style>
       )}
@@ -1938,6 +2246,13 @@ export default function App() {
             onAddIconNode={handleAddIconNode}
             onAddCardPreset={handleAddCardPreset}
             onInsertPageTemplate={handleInsertPageTemplate}
+            customPageTemplates={customPageTemplates}
+            onSaveCurrentPageTemplate={handleSaveCurrentPageTemplate}
+            onDeleteCustomPageTemplate={handleDeleteCustomPageTemplate}
+            onOpenFigmaImport={() => {
+              setFigmaModalTab('import');
+              setFigmaModalOpen(true);
+            }}
             onInsertLibraryComponent={handleInsertLibraryComponent}
             savedComponents={savedComponents}
             onSaveSelectedComponent={handleSaveSelectedComponent}
@@ -2007,8 +2322,11 @@ export default function App() {
             copiedJson={copiedJson}
             onCopyTreeJson={handleCopyTreeJson}
             isExportingPdf={isExportingPdf}
-            onExportPdf={handleExportPdf}
             onExportFormat={handleExportFormat}
+            onOpenFigmaModal={(tab = 'export') => {
+              setFigmaModalTab(tab);
+              setFigmaModalOpen(true);
+            }}
             previewMode={previewMode}
             onTogglePreview={() => {
               setPreviewMode((p) => !p);
@@ -2035,6 +2353,11 @@ export default function App() {
             onQuickSaveProject={handleQuickSaveProject}
             targetFramework={targetFramework}
             onChangeTargetFramework={handleChangeTargetFramework}
+            uiFramework={uiFramework}
+            tailwindVersion={tailwindVersion}
+            bootstrapVersion={bootstrapVersion}
+            onChangeUiFramework={handleChangeUiFramework}
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           />
 
           {previewMode && !showCode && !responsivePreview && (
@@ -2134,9 +2457,13 @@ export default function App() {
                   reactCode={generatedCode}
                   htmlCode={generatedHtml}
                   svgCode={generatedSvg}
+                  figmaCode={generatedFigmaJson}
                   activeFormat={codeExportFormat}
                   onChangeFormat={setCodeExportFormat}
                   targetFramework={targetFramework}
+                  uiFramework={uiFramework}
+                  tailwindVersion={tailwindVersion}
+                  bootstrapVersion={bootstrapVersion}
                   isPrettier={isJsxPrettier}
                   onTogglePrettier={() => setIsJsxPrettier((p) => !p)}
                   copied={copied}
@@ -2161,6 +2488,7 @@ export default function App() {
                   onDropCardPreset={handleDropCardPreset}
                   onDropNewIcon={handleDropNewIcon}
                   onDropSavedComponent={handleDropSavedComponent}
+                  onDropLibraryComponent={handleDropSavedComponent}
                   onDropAsset={handleDropAsset}
                 />
               ) : previewMode && previewRuntimeMode === 'html-preview' ? (
@@ -2212,11 +2540,13 @@ export default function App() {
                     onDropCardPreset={handleDropCardPreset}
                     onDropNewIcon={handleDropNewIcon}
                     onDropSavedComponent={handleDropSavedComponent}
+                    onDropLibraryComponent={handleDropSavedComponent}
                     onDropAsset={handleDropAsset}
                     canvasViewportRef={canvasViewportRef}
                     zoom={zoom}
                     onSmartGuidesChange={setActiveSmartGuides}
                     onResizeNode={handleResizeNode}
+                    onCommitInlineEdit={handleCommitInlineEdit}
                   />
                   {!previewMode && (
                     <SmartGuidesOverlay state={activeSmartGuides} />
@@ -2226,25 +2556,19 @@ export default function App() {
             </div>
           </div>
 
-          {!showShortcutsModal && (
-            <button
-              type="button"
-              aria-label="Keyboard Shortcuts"
-              title="Keyboard Shortcuts (?)"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowShortcutsModal(true);
-              }}
-              className="absolute bottom-3 right-4 z-20 inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white/95 hover:bg-white border border-slate-200 hover:border-blue-300 rounded-xl shadow-md text-xs font-semibold text-slate-700 hover:text-blue-700 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-            >
-              <Keyboard className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span className="font-mono">?</span>
-            </button>
-          )}
-
           <KeyboardShortcutsModal
             open={showShortcutsModal}
             onClose={() => setShowShortcutsModal(false)}
+          />
+          <FigmaModal
+            open={figmaModalOpen}
+            initialTab={figmaModalTab}
+            nodes={nodes}
+            themeVars={themeVars}
+            seoMeta={seoMetadata}
+            svgCode={generatedSvg}
+            onClose={() => setFigmaModalOpen(false)}
+            onApplyFigmaImport={handleApplyFigmaImport}
           />
           <WebpageImportModal
             open={webpageImportOpen}
@@ -2263,6 +2587,13 @@ export default function App() {
             onDeleteProject={handleDeleteProject}
             onDownloadProjectFile={handleDownloadProjectFile}
             onImportProjectFile={handleImportProjectFile}
+          />
+          <CommandPaletteModal
+            open={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            nodes={nodes}
+            styleClipboard={styleClipboard}
+            onExecuteCommand={handleExecuteCommand}
           />
         </main>
 
@@ -2321,22 +2652,23 @@ export default function App() {
             targetFramework={targetFramework}
             globalAnimationsEnabled={globalAnimationsEnabled}
             onToggleGlobalAnimations={() =>
-              setGlobalAnimationsEnabled((prev) => {
-                const next = !prev;
-                try {
-                  localStorage.setItem(
-                    GLOBAL_ANIMATIONS_STORAGE_KEY,
-                    String(next)
-                  );
-                } catch {
-                  // Ignore storage errors
-                }
-                return next;
-              })
+              setGlobalAnimationsEnabled((prev) => !prev)
             }
+            styleClipboard={styleClipboard}
+            onCopyStyle={handleCopySelectedStyle}
+            onPasteStyle={handlePasteStyleToSelected}
+            uiFramework={uiFramework}
+            onChangeUiFramework={handleChangeUiFramework}
+            onConvertCanvasToFramework={handleConvertCanvasToFramework}
+            onConvertSelectedNodeToFramework={handleConvertSelectedNodeToFramework}
           />
         )}
       </div>
+      <AutoSaveToast
+        visible={autoSaveToast.visible}
+        savedAt={autoSaveToast.savedAt}
+        onDismiss={dismissAutoSaveToast}
+      />
     </DndProvider>
   );
 }

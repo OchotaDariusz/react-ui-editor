@@ -1,4 +1,5 @@
 import type { EditorNode, NodesMap } from '../types/editor';
+import { escapeHtmlAttr } from './escaping';
 
 export type MetadataAttrKind = 'data' | 'aria';
 
@@ -177,9 +178,6 @@ export function removeNodeHtmlAttrInTree(
   };
 }
 
-const escapeJsxAttrValue = (value: string): string =>
-  value.replace(/"/g, '&quot;');
-
 const SKIPPED_JSX_HTML_ATTRS = new Set(['class', 'classname', 'style']);
 
 /**
@@ -199,7 +197,7 @@ export function formatHtmlAttrsForJsx(
     ) {
       continue;
     }
-    out += ` ${k}="${escapeJsxAttrValue(v)}"`;
+    out += ` ${k}="${escapeHtmlAttr(v)}"`;
   }
   return out;
 }

@@ -1,17 +1,19 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { sanitizeGeneratedColors } from './src/utils/themePalette.ts';
 import { parseHtmlToWebpageBlueprint } from './src/utils/webpageImporter.ts';
+import { validateExternalWebpageUrl } from './src/utils/urlSecurity.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const MAX_IMPORT_REDIRECTS = 3;
 
 interface ChildSummaryInput {
   type?: string;
@@ -63,6 +65,110 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+function requireGeminiClient(res: Response): GoogleGenAI | null {
+  const ai = getGeminiClient();
+  if (!ai) {
+    res.status(503).json({
+      error:
+        'Brak klucza GEMINI_API_KEY po stronie serwera. Skonfiguruj go w panelu Settings > Secrets.',
+    });
+    return null;
+  }
+  return ai;
+}
+
+function stripJsonMarkdownFence(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
+  return fenced ? fenced[1].trim() : trimmed;
+}
+
+function sendAiRouteError(res: Response, actionLabel: string, err: unknown): void {
+  const message =
+    err instanceof Error ? err.message : 'Nieznany błąd wywołania Gemini API.';
+  const rawStatus = (err as { status?: unknown })?.status;
+  const status =
+    typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus < 600
+      ? rawStatus
+      : 500;
+  res.status(status).json({
+    error: `Nie udało się ${actionLabel}: ${message}`,
+  });
+}
+
+async function fetchExternalHtmlSafely(
+  initialUrl: URL
+): Promise<
+  | { ok: true; html: string; finalUrl: string }
+  | { ok: false; status: number; error: string }
+> {
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop <= MAX_IMPORT_REDIRECTS; hop += 1) {
+    const response = await fetch(currentUrl.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        'User-Agent': 'ReactUIStudio-WebpageImporter/1.0',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+    });
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) {
+        return {
+          ok: false,
+          status: 422,
+          error: 'Przekierowanie HTTP nie zawiera docelowego adresu.',
+        };
+      }
+      const nextValidation = validateExternalWebpageUrl(
+        new URL(location, currentUrl).toString()
+      );
+      if (!nextValidation.ok) {
+        return {
+          ok: false,
+          status: nextValidation.status,
+          error: nextValidation.error,
+        };
+      }
+      currentUrl = nextValidation.url;
+      continue;
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: 422,
+        error: `Strona zwróciła kod HTTP ${response.status}. Możesz wkleić HTML ręcznie, jeśli strona blokuje skanowanie.`,
+      };
+    }
+
+    const html = await response.text();
+    if (!html.trim()) {
+      return {
+        ok: false,
+        status: 422,
+        error: 'Pobrana odpowiedź HTML jest pusta.',
+      };
+    }
+
+    return {
+      ok: true,
+      html,
+      finalUrl: response.url || currentUrl.toString(),
+    };
+  }
+
+  return {
+    ok: false,
+    status: 422,
+    error: 'Przekroczono maksymalną liczbę przekierowań HTTP.',
+  };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
@@ -89,14 +195,8 @@ async function startServer() {
       return;
     }
 
-    const ai = getGeminiClient();
-    if (!ai) {
-      res.status(503).json({
-        error:
-          'Brak klucza GEMINI_API_KEY po stronie serwera. Skonfiguruj go w panelu Settings > Secrets.',
-      });
-      return;
-    }
+    const ai = requireGeminiClient(res);
+    if (!ai) return;
 
     const childrenList = Array.isArray(node.childrenSummary)
       ? node.childrenSummary
@@ -160,7 +260,7 @@ async function startServer() {
         },
       });
 
-      const rawJson = (response.text ?? '[]').trim();
+      const rawJson = stripJsonMarkdownFence(response.text ?? '[]');
       const parsed = JSON.parse(rawJson) as SmartLayoutSuggestion[];
       const suggestions = Array.isArray(parsed)
         ? parsed
@@ -189,17 +289,7 @@ async function startServer() {
 
       res.json({ suggestions });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Nieznany błąd wywołania Gemini API.';
-      const status =
-        typeof (err as { status?: unknown })?.status === 'number'
-          ? (err as { status: number }).status
-          : 500;
-      res.status(status >= 400 && status < 600 ? status : 500).json({
-        error: `Nie udało się wygenerować sugestii Smart Layout: ${message}`,
-      });
+      sendAiRouteError(res, 'wygenerować sugestii Smart Layout', err);
     }
   });
 
@@ -217,14 +307,8 @@ async function startServer() {
       return;
     }
 
-    const ai = getGeminiClient();
-    if (!ai) {
-      res.status(503).json({
-        error:
-          'Brak klucza GEMINI_API_KEY po stronie serwera. Skonfiguruj go w panelu Settings > Secrets.',
-      });
-      return;
-    }
+    const ai = requireGeminiClient(res);
+    if (!ai) return;
 
     const existingColorVars = Array.isArray(body.currentVariables)
       ? body.currentVariables
@@ -302,7 +386,7 @@ async function startServer() {
         },
       });
 
-      const rawJson = (response.text ?? '{}').trim();
+      const rawJson = stripJsonMarkdownFence(response.text ?? '{}');
       const parsed = JSON.parse(rawJson) as {
         paletteName?: unknown;
         rationale?: unknown;
@@ -334,17 +418,7 @@ async function startServer() {
         },
       });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Nieznany błąd wywołania Gemini API.';
-      const status =
-        typeof (err as { status?: unknown })?.status === 'number'
-          ? (err as { status: number }).status
-          : 500;
-      res.status(status >= 400 && status < 600 ? status : 500).json({
-        error: `Nie udało się wygenerować palety kolorów AI: ${message}`,
-      });
+      sendAiRouteError(res, 'wygenerować palety kolorów AI', err);
     }
   });
 
@@ -366,66 +440,22 @@ async function startServer() {
       return;
     }
 
-    let parsedUrl: URL;
-    try {
-      const normalizedUrl = /^https?:\/\//i.test(rawUrl)
-        ? rawUrl
-        : `https://${rawUrl}`;
-      parsedUrl = new URL(normalizedUrl);
-    } catch {
-      res.status(400).json({
-        error: 'Nieprawidłowy format adresu URL.',
-      });
-      return;
-    }
-
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      res.status(400).json({
-        error: 'Obsługiwane są wyłącznie adresy http:// oraz https://.',
-      });
-      return;
-    }
-
-    const hostname = parsedUrl.hostname.toLowerCase();
-    if (
-      hostname === 'metadata.google.internal' ||
-      hostname === '169.254.169.254'
-    ) {
-      res.status(403).json({
-        error: 'Niedozwolony docelowy adres sieciowy.',
-      });
+    const urlValidation = validateExternalWebpageUrl(rawUrl);
+    if (!urlValidation.ok) {
+      res.status(urlValidation.status).json({ error: urlValidation.error });
       return;
     }
 
     try {
-      const response = await fetch(parsedUrl.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-        signal: AbortSignal.timeout(10000),
-        headers: {
-          'User-Agent': 'ReactUIStudio-WebpageImporter/1.0',
-          Accept: 'text/html,application/xhtml+xml',
-        },
-      });
-
-      if (!response.ok) {
-        res.status(422).json({
-          error: `Strona zwróciła kod HTTP ${response.status}. Możesz wkleić HTML ręcznie, jeśli strona blokuje skanowanie.`,
-        });
-        return;
-      }
-
-      const fetchedHtml = await response.text();
-      if (!fetchedHtml.trim()) {
-        res.status(422).json({
-          error: 'Pobrana odpowiedź HTML jest pusta.',
-        });
+      const fetched = await fetchExternalHtmlSafely(urlValidation.url);
+      if (!fetched.ok) {
+        res.status(fetched.status).json({ error: fetched.error });
         return;
       }
 
       const result = parseHtmlToWebpageBlueprint(
-        fetchedHtml.slice(0, 450000),
-        response.url || parsedUrl.toString()
+        fetched.html.slice(0, 450000),
+        fetched.finalUrl
       );
       res.json(result);
     } catch (err: unknown) {

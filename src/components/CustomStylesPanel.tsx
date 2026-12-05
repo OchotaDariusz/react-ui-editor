@@ -24,7 +24,12 @@ import type {
   SeoMetadata,
   TailwindVersion,
   ThemeVariable,
+  UiGraphicFramework,
 } from '../types/editor';
+import {
+  UI_FRAMEWORK_PROFILES,
+  summarizeCanvasFrameworks,
+} from '../utils/uiFrameworkEngine';
 import {
   copyTextToClipboard,
   formatNodeCssForClipboard,
@@ -82,6 +87,9 @@ interface CustomStylesPanelProps {
   ) => void;
   onUpdateThemeVar: (id: string, value: string) => void;
   onInsertBlueprint: (blueprint: NodeBlueprint, label: string) => void;
+  uiFramework?: UiGraphicFramework;
+  onChangeUiFramework?: (framework: UiGraphicFramework) => void;
+  onConvertCanvasToFramework?: (framework: UiGraphicFramework) => void;
 }
 
 type CustomStylesSubTab = 'editor' | 'explorer' | 'bootstrap' | 'material';
@@ -129,6 +137,9 @@ export function CustomStylesPanel({
   onUpdateNodeMaterialMeta,
   onUpdateThemeVar,
   onInsertBlueprint,
+  uiFramework = 'tailwind',
+  onChangeUiFramework,
+  onConvertCanvasToFramework,
 }: CustomStylesPanelProps) {
   const [subTab, setSubTab] = useState<CustomStylesSubTab>('editor');
   const [classDraft, setClassDraft] = useState(
@@ -551,11 +562,70 @@ export function CustomStylesPanel({
       </div>
 
       <div className="p-3.5 flex-1 overflow-y-auto flex flex-col gap-4">
-        {/* Global Reference Versions Card */}
+        {/* Global Graphic UI Framework & Reference Versions Card */}
         <section
           aria-label="Reference Versions"
-          className="p-2.5 bg-slate-50 rounded-xl border border-slate-200/90 space-y-2"
+          data-testid="styles-framework-architecture-card"
+          className="p-2.5 bg-slate-50 rounded-xl border border-slate-200/90 space-y-2.5"
         >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold text-slate-800">
+              Aktywny Framework Graficzny
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold text-blue-700">
+              {UI_FRAMEWORK_PROFILES[uiFramework].label}
+            </span>
+          </div>
+
+          {onChangeUiFramework && (
+            <div
+              role="group"
+              aria-label="Przełącz główny framework graficzny"
+              className="grid grid-cols-3 gap-1 bg-white p-1 rounded-lg border border-slate-200"
+            >
+              {(
+                [
+                  {
+                    id: 'tailwind',
+                    label: `Tailwind ${tailwindVersion}`,
+                    subTabId: 'editor',
+                    activeCls: 'bg-blue-600 text-white shadow-xs',
+                  },
+                  {
+                    id: 'bootstrap',
+                    label: `Bootstrap ${bootstrapVersion === '4.6.2' ? 'v4' : 'v5'}`,
+                    subTabId: 'bootstrap',
+                    activeCls: 'bg-violet-600 text-white shadow-xs',
+                  },
+                  {
+                    id: 'material',
+                    label: 'Material UI v9',
+                    subTabId: 'material',
+                    activeCls: 'bg-sky-600 text-white shadow-xs',
+                  },
+                ] as const
+              ).map((fw) => (
+                <button
+                  key={fw.id}
+                  type="button"
+                  data-testid={`styles-switch-framework-${fw.id}`}
+                  aria-pressed={uiFramework === fw.id}
+                  onClick={() => {
+                    onChangeUiFramework(fw.id);
+                    setSubTab(fw.subTabId);
+                  }}
+                  className={`py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors truncate ${
+                    uiFramework === fw.id
+                      ? fw.activeCls
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  }`}
+                >
+                  {fw.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-700">
               <FileCode2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -642,6 +712,35 @@ export function CustomStylesPanel({
             </div>
           </div>
 
+          {(() => {
+            const summary = summarizeCanvasFrameworks(nodes, uiFramework);
+            return (
+              <div className="pt-1.5 border-t border-slate-200/80 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span
+                    className={`font-semibold ${
+                      summary.isAlignedWithActive
+                        ? 'text-emerald-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {summary.statusLabel}
+                  </span>
+                </div>
+                {onConvertCanvasToFramework && !summary.isAlignedWithActive && (
+                  <button
+                    type="button"
+                    data-testid="styles-unify-canvas-framework-btn"
+                    onClick={() => onConvertCanvasToFramework(uiFramework)}
+                    className="w-full py-1 px-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10.5px] font-semibold transition-colors"
+                  >
+                    Ujednolić wszystkie warstwy do {UI_FRAMEWORK_PROFILES[uiFramework].label}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="flex items-center justify-between text-[10px] text-slate-500">
             <span>Arkusze CSS strony: {discovered.stylesheetCount}</span>
             <span
@@ -714,13 +813,15 @@ export function CustomStylesPanel({
               ) : (
                 <>
                   {/* MUI v9 Props quick editor if MUI node */}
-                  {selectedNode.sourceLibrary === 'mui-v9' && (
+                  {selectedNode.id !== 'root' &&
+                    selectedNode.sourceLibrary === 'mui-v9' &&
+                    Boolean(selectedNode.materialMeta?.componentTag) && (
                     <div
                       data-testid="mui-props-quick-editor"
                       className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-lg space-y-2"
                     >
                       <div className="text-[10.5px] font-bold text-blue-900">
-                        MUI v9 Props &amp; Slots ({selectedNode.materialMeta?.componentTag || 'Component'})
+                        MUI v9 Props &amp; Slots ({selectedNode.materialMeta?.componentTag})
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
                         <label className="text-[10px] text-slate-600 space-y-0.5">

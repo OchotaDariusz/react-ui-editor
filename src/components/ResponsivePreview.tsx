@@ -40,6 +40,11 @@ interface ResponsivePreviewProps {
     targetId: string,
     position: DropPosition
   ) => void;
+  onDropLibraryComponent?: (
+    blueprint: NodeBlueprint,
+    targetId: string,
+    position: DropPosition
+  ) => void;
   onDropAsset: (
     asset: ImportedAsset,
     targetId: string,
@@ -65,6 +70,7 @@ export function ResponsivePreview({
   onDropCardPreset,
   onDropNewIcon,
   onDropSavedComponent,
+  onDropLibraryComponent,
   onDropAsset,
 }: ResponsivePreviewProps) {
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -269,6 +275,7 @@ export function ResponsivePreview({
                       onDropCardPreset={onDropCardPreset}
                       onDropNewIcon={onDropNewIcon}
                       onDropSavedComponent={onDropSavedComponent}
+                      onDropLibraryComponent={onDropLibraryComponent}
                       onDropAsset={onDropAsset}
                     />
                   </div>

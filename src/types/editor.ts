@@ -157,7 +157,7 @@ export interface SeoMetadata {
 
 export type SeoPreviewDeviceMode = 'desktop' | 'mobile';
 
-export type ExportFormat = 'react' | 'html' | 'svg' | 'pdf';
+export type ExportFormat = 'react' | 'html' | 'svg' | 'pdf' | 'figma';
 
 export type JsxCodeFormatMode = 'pretty' | 'minified';
 
@@ -194,6 +194,8 @@ export type ThemeMode = 'light' | 'dark';
 
 export type TargetFramework = 'react' | 'html5';
 
+export type UiGraphicFramework = 'tailwind' | 'bootstrap' | 'material';
+
 export interface SavedProjectRecord {
   id: string;
   name: string;
@@ -210,6 +212,7 @@ export interface SavedProjectRecord {
   enableMd2: boolean;
   enableMd3: boolean;
   targetFramework?: TargetFramework;
+  uiFramework?: UiGraphicFramework;
 }
 
 export const DND_ITEM_TYPE = 'CANVAS_NODE' as const;
@@ -217,4 +220,5 @@ export const DND_NEW_COMPONENT_TYPE = 'NEW_COMPONENT' as const;
 export const DND_NEW_CARD_PRESET_TYPE = 'NEW_CARD_PRESET' as const;
 export const DND_NEW_ICON_TYPE = 'NEW_ICON' as const;
 export const DND_SAVED_COMPONENT_TYPE = 'SAVED_COMPONENT' as const;
+export const DND_LIBRARY_COMPONENT_TYPE = 'LIBRARY_COMPONENT' as const;
 export const DND_ASSET_TYPE = 'ASSET_ITEM' as const;

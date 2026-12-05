@@ -12,6 +12,10 @@ import { buildThemeCssRules, isContainerNodeType } from './editorLogic';
 import { buildElementCustomStyleCssRules } from './cssEditor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { getBootstrapAssets } from './bootstrapSupport';
+import {
+  escapeHtmlAttr as escapeAttr,
+  escapeHtmlText as escapeText,
+} from './escaping';
 
 export type MaterialLibrarySource = 'mui-v9' | 'md2' | 'md3';
 
@@ -1021,16 +1025,6 @@ export function updateNodeMaterialMetaInTree(
     },
   };
 }
-
-const escapeAttr = (value: string): string =>
-  value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-
-const escapeText = (value: string): string =>
-  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function renderMaterialOrPlainNodeHtml(
   nodes: NodesMap,

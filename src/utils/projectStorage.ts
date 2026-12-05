@@ -7,6 +7,7 @@ import type {
   TargetFramework,
   ThemeMode,
   ThemeVariable,
+  UiGraphicFramework,
 } from '../types/editor';
 
 export const SAVED_PROJECTS_STORAGE_KEY = 'react_ui_editor_saved_projects_v1';
@@ -29,6 +30,7 @@ export interface ProjectCaptureInput {
   enableMd2: boolean;
   enableMd3: boolean;
   targetFramework?: TargetFramework;
+  uiFramework?: UiGraphicFramework;
   now?: number;
 }
 
@@ -113,6 +115,8 @@ export function createSavedProjectRecord(
     enableMd3: input.enableMd3,
     targetFramework:
       input.targetFramework ?? existingRecord?.targetFramework ?? 'react',
+    uiFramework:
+      input.uiFramework ?? existingRecord?.uiFramework ?? 'tailwind',
   };
 }
 
@@ -302,6 +306,11 @@ export function parseImportedProjectJson(
       enableMd3: Boolean(candidate.enableMd3),
       targetFramework:
         candidate.targetFramework === 'html5' ? 'html5' : 'react',
+      uiFramework:
+        candidate.uiFramework === 'bootstrap' ||
+        candidate.uiFramework === 'material'
+          ? candidate.uiFramework
+          : 'tailwind',
     };
   } catch {
     return null;

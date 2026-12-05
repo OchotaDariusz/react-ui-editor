@@ -1,5 +1,6 @@
 import type { EditorNode, NodesMap, SeoMetadata } from '../types/editor';
 import { isContainerNodeType } from './editorLogic';
+import { escapeXml } from './escaping';
 
 export type SitemapScope = 'sections' | 'top-level' | 'all';
 export type SitemapChangeFreq = 'always' | 'daily' | 'weekly' | 'monthly' | 'never';
@@ -22,14 +23,6 @@ export interface SitemapOptions {
   includeLastmod?: boolean;
   lastmodDate?: string;
 }
-
-const escapeXml = (value: string): string =>
-  value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
 
 export const extractSitemapBaseOrigin = (canonicalUrl = ''): string => {
   const raw = canonicalUrl.trim();

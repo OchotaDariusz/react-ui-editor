@@ -8,6 +8,7 @@ import {
 export type UiLibraryCategoryId =
   | 'all'
   | 'navigation'
+  | 'sections'
   | 'cards'
   | 'forms'
   | 'feedback'
@@ -16,6 +17,10 @@ export type UiLibraryCategoryId =
 export type UiLibraryPreviewKind =
   | 'navbar'
   | 'breadcrumbs'
+  | 'footer'
+  | 'hero-banner'
+  | 'cta-strip'
+  | 'pricing-card'
   | 'metric-card'
   | 'kpi-strip'
   | 'login-card'
@@ -52,6 +57,7 @@ export interface LibraryInsertTargetInfo {
 export const UI_LIBRARY_CATEGORIES: UiLibraryCategory[] = [
   { id: 'all', label: 'Wszystkie' },
   { id: 'navigation', label: 'Nawigacja' },
+  { id: 'sections', label: 'Sekcje' },
   { id: 'cards', label: 'Karty' },
   { id: 'forms', label: 'Formularze' },
   { id: 'feedback', label: 'Alerty' },
@@ -759,6 +765,296 @@ export const UI_LIBRARY_COMPONENTS: UiLibraryComponent[] = [
             className:
               'px-3.5 py-1.5 bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg hover:bg-slate-200 transition-colors',
           },
+        },
+      ],
+    },
+  },
+  {
+    id: 'lib-hero-banner',
+    name: 'Sekcja Hero CTA',
+    description: 'Odznaka nowości, nagłówek, opis i dwa przyciski akcji',
+    category: 'sections',
+    categoryLabel: 'Sekcje',
+    keywords: 'hero banner landing headline cta sekcja startowa header',
+    previewKind: 'hero-banner',
+    blueprint: {
+      type: 'Container',
+      name: 'Hero Banner',
+      htmlAttrs: { role: 'region', 'aria-label': 'Sekcja główna Hero' },
+      props: {
+        className:
+          'w-full px-6 py-8 bg-gradient-to-br from-slate-50 to-blue-50 border border-slate-200 rounded-2xl flex flex-col items-start gap-4',
+      },
+      children: [
+        {
+          type: 'Badge',
+          name: 'Hero Eyebrow',
+          content: 'Nowa platforma UI',
+          props: {
+            className:
+              'px-2.5 py-1 bg-blue-100 text-blue-700 text-xs font-semibold rounded-full',
+          },
+        },
+        {
+          type: 'Heading',
+          name: 'Hero Headline',
+          content: 'Projektuj interfejsy szybciej niż kiedykolwiek',
+          props: {
+            className:
+              'text-2xl font-extrabold tracking-tight text-slate-900 max-w-xl',
+          },
+        },
+        {
+          type: 'Text',
+          name: 'Hero Subcopy',
+          content:
+            'Łącz gotowe bloki Tailwind CSS i eksportuj czysty kod React lub HTML5 jednym kliknięciem.',
+          props: { className: 'text-sm text-slate-600 max-w-lg leading-relaxed' },
+        },
+        {
+          type: 'Container',
+          name: 'Hero Actions',
+          props: { className: 'flex flex-row items-center gap-3 pt-1' },
+          children: [
+            {
+              type: 'Button',
+              name: 'Hero Primary CTA',
+              content: 'Rozpocznij za darmo',
+              props: {
+                className:
+                  'px-4 py-2.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 transition-colors',
+              },
+            },
+            {
+              type: 'Button',
+              name: 'Hero Secondary CTA',
+              content: 'Zobacz demo',
+              props: {
+                className:
+                  'px-4 py-2.5 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 transition-colors',
+              },
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'lib-pricing-card',
+    name: 'Karta Cennika Pro',
+    description: 'Plan subskrypcji z ceną, listą zalet i CTA',
+    category: 'cards',
+    categoryLabel: 'Karty',
+    keywords: 'pricing cennik plan subskrypcja oferta pro card karta',
+    previewKind: 'pricing-card',
+    blueprint: {
+      type: 'Container',
+      name: 'Pricing Card Pro',
+      props: {
+        className:
+          'p-6 bg-white border-2 border-blue-600 rounded-2xl shadow-md flex flex-col gap-4 max-w-sm w-full',
+      },
+      children: [
+        {
+          type: 'Container',
+          name: 'Plan Header',
+          props: {
+            className: 'flex flex-row items-center justify-between gap-2',
+          },
+          children: [
+            {
+              type: 'Heading',
+              name: 'Plan Name',
+              content: 'Plan Pro',
+              props: { className: 'text-base font-bold text-slate-900' },
+            },
+            {
+              type: 'Badge',
+              name: 'Plan Badge',
+              content: 'Najpopularniejszy',
+              props: {
+                className:
+                  'px-2.5 py-0.5 bg-blue-50 text-blue-700 text-[11px] font-semibold rounded-full',
+              },
+            },
+          ],
+        },
+        {
+          type: 'Heading',
+          name: 'Plan Price',
+          content: '79 zł / mies.',
+          props: {
+            className: 'text-2xl font-extrabold text-slate-900 tabular-nums',
+          },
+        },
+        {
+          type: 'Container',
+          name: 'Plan Features',
+          props: { className: 'flex flex-col gap-2 py-1' },
+          children: [
+            {
+              type: 'Container',
+              name: 'Plan Feature 1',
+              props: { className: 'flex flex-row items-center gap-2' },
+              children: [
+                {
+                  type: 'Icon',
+                  name: 'Check 1',
+                  props: {
+                    iconName: 'Check',
+                    className: 'w-4 h-4 text-emerald-600 shrink-0',
+                  },
+                },
+                {
+                  type: 'Text',
+                  name: 'Feature 1 Label',
+                  content: 'Nielimitowane projekty i eksport React/HTML',
+                  props: { className: 'text-xs text-slate-600' },
+                },
+              ],
+            },
+            {
+              type: 'Container',
+              name: 'Plan Feature 2',
+              props: { className: 'flex flex-row items-center gap-2' },
+              children: [
+                {
+                  type: 'Icon',
+                  name: 'Check 2',
+                  props: {
+                    iconName: 'Check',
+                    className: 'w-4 h-4 text-emerald-600 shrink-0',
+                  },
+                },
+                {
+                  type: 'Text',
+                  name: 'Feature 2 Label',
+                  content: 'Własne tokeny motywu i biblioteka wariantów',
+                  props: { className: 'text-xs text-slate-600' },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'Button',
+          name: 'Plan CTA',
+          content: 'Wybierz Plan Pro',
+          props: {
+            className:
+              'w-full px-4 py-2.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 transition-colors text-center',
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: 'lib-cta-strip',
+    name: 'Baner Wezwania CTA',
+    description: 'Kontrastowy pasek konwersji z przyciskiem akcji',
+    category: 'sections',
+    categoryLabel: 'Sekcje',
+    keywords: 'cta call to action banner sekcja dark konwersja baner',
+    previewKind: 'cta-strip',
+    blueprint: {
+      type: 'Container',
+      name: 'CTA Strip',
+      htmlAttrs: { role: 'region', 'aria-label': 'Wezwanie do działania' },
+      props: {
+        className:
+          'w-full px-6 py-5 bg-slate-900 rounded-2xl flex flex-row items-center justify-between gap-4',
+      },
+      children: [
+        {
+          type: 'Container',
+          name: 'CTA Text Group',
+          props: { className: 'flex flex-col gap-1' },
+          children: [
+            {
+              type: 'Heading',
+              name: 'CTA Headline',
+              content: 'Gotowy na pierwszą publikację?',
+              props: { className: 'text-base font-bold text-white' },
+            },
+            {
+              type: 'Text',
+              name: 'CTA Subtitle',
+              content: 'Skonfiguruj motyw i wyeksportuj projekt w minutę.',
+              props: { className: 'text-xs text-slate-300' },
+            },
+          ],
+        },
+        {
+          type: 'Button',
+          name: 'CTA Action Button',
+          content: 'Uruchom teraz',
+          props: {
+            className:
+              'px-4 py-2 bg-white text-slate-900 text-xs font-semibold rounded-lg hover:bg-slate-100 transition-colors shrink-0',
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: 'lib-footer',
+    name: 'Stopka Strony',
+    description: 'Marka, prawa autorskie i linki nawigacyjne stopki',
+    category: 'navigation',
+    categoryLabel: 'Nawigacja',
+    keywords: 'footer stopka nawigacja links copyright dol strony',
+    previewKind: 'footer',
+    blueprint: {
+      type: 'Container',
+      name: 'Site Footer',
+      htmlAttrs: { role: 'contentinfo', 'aria-label': 'Stopka strony' },
+      props: {
+        className:
+          'w-full px-5 py-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-row items-center justify-between gap-4',
+      },
+      children: [
+        {
+          type: 'Container',
+          name: 'Footer Brand',
+          props: { className: 'flex flex-row items-center gap-2' },
+          children: [
+            {
+              type: 'Icon',
+              name: 'Footer Globe',
+              props: { iconName: 'Globe', className: 'w-4 h-4 text-slate-500' },
+            },
+            {
+              type: 'Text',
+              name: 'Footer Copy',
+              content: '© 2026 Northstar Studio',
+              props: { className: 'text-xs font-medium text-slate-600' },
+            },
+          ],
+        },
+        {
+          type: 'Container',
+          name: 'Footer Links',
+          props: { className: 'flex flex-row items-center gap-4' },
+          children: [
+            {
+              type: 'Text',
+              name: 'Footer Privacy',
+              content: 'Prywatność',
+              props: { className: 'text-xs text-slate-500 hover:text-slate-900' },
+            },
+            {
+              type: 'Text',
+              name: 'Footer Terms',
+              content: 'Regulamin',
+              props: { className: 'text-xs text-slate-500 hover:text-slate-900' },
+            },
+            {
+              type: 'Text',
+              name: 'Footer Contact',
+              content: 'Kontakt',
+              props: { className: 'text-xs text-slate-500 hover:text-slate-900' },
+            },
+          ],
         },
       ],
     },

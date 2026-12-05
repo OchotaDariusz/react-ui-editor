@@ -336,13 +336,16 @@ function registerIpcHandlers() {
     }
 
     const safeFileName = sanitizeDefaultFileName(payload.defaultFileName);
-    const parentWindow = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
-
-    const result = await dialog.showSaveDialog(parentWindow, {
+    const parentWindow = BrowserWindow.getFocusedWindow() || mainWindow || null;
+    const saveDialogOptions = {
       title: 'Save Exported File',
       defaultPath: path.join(app.getPath('documents'), safeFileName),
       filters: buildSaveDialogFilters(safeFileName),
-    });
+    };
+
+    const result = parentWindow
+      ? await dialog.showSaveDialog(parentWindow, saveDialogOptions)
+      : await dialog.showSaveDialog(saveDialogOptions);
 
     if (result.canceled || !result.filePath) {
       return { saved: false, canceled: true };
@@ -369,14 +372,17 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('studio:open-project-dialog', async () => {
-    const parentWindow = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
-    const result = await dialog.showOpenDialog(parentWindow, {
+    const parentWindow = BrowserWindow.getFocusedWindow() || mainWindow || null;
+    const openDialogOptions = {
       title: 'Open React UI Studio Project',
       properties: ['openFile'],
       filters: [
         { name: 'React UI Studio Project (JSON)', extensions: ['json'] },
       ],
-    });
+    };
+    const result = parentWindow
+      ? await dialog.showOpenDialog(parentWindow, openDialogOptions)
+      : await dialog.showOpenDialog(openDialogOptions);
 
     if (result.canceled || !Array.isArray(result.filePaths) || result.filePaths.length === 0) {
       return { opened: false, canceled: true };

@@ -31,6 +31,16 @@ interface LayerTreeItemProps {
   ) => void;
 }
 
+const DEPTH_PADDING_CLASSES = [
+  'pl-1.5',
+  'pl-5',
+  'pl-8',
+  'pl-12',
+  'pl-16',
+  'pl-20',
+  'pl-24',
+] as const;
+
 export const LayerTreeItem = memo(function LayerTreeItem({
   id,
   nodes,
@@ -47,11 +57,18 @@ export const LayerTreeItem = memo(function LayerTreeItem({
   const [expanded, setExpanded] = useState(true);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const node = nodes[id];
+  const isHighlighted = Boolean(node && highlightedNodeId === id);
+
+  useEffect(() => {
+    if (isHighlighted && rowRef.current) {
+      rowRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [isHighlighted]);
+
   if (!node) return null;
 
   const hasChildren = Boolean(node.children && node.children.length > 0);
   const isSelected = selectedId === id || selectedIds.includes(id);
-  const isHighlighted = highlightedNodeId === id;
   const isSearchMatch = Boolean(matchingSearchIds && matchingSearchIds.has(id));
   const isRoot = id === 'root';
   const isSelfHidden = Boolean(node.hidden);
@@ -71,12 +88,8 @@ export const LayerTreeItem = memo(function LayerTreeItem({
     metaParts.push(String(node.children.length));
   }
   const metadata = metaParts.join(' · ');
-
-  useEffect(() => {
-    if (isHighlighted && rowRef.current) {
-      rowRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [isHighlighted]);
+  const depthPaddingClass =
+    DEPTH_PADDING_CLASSES[Math.min(Math.max(depth, 0), DEPTH_PADDING_CLASSES.length - 1)];
 
   const handleRowContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     if (isRoot || !onOpenContextMenu) return;
@@ -95,8 +108,7 @@ export const LayerTreeItem = memo(function LayerTreeItem({
         data-layer-highlighted={isHighlighted ? 'true' : undefined}
         data-layer-search-match={isSearchMatch ? 'true' : undefined}
         onContextMenu={handleRowContextMenu}
-        style={{ paddingLeft: `${depth * 14 + 6}px` }}
-        className={`group/layer flex items-center gap-1 py-1 pr-1.5 rounded-md text-xs transition-colors ${
+        className={`group/layer flex items-center gap-1 py-1 pr-1.5 ${depthPaddingClass} rounded-md text-xs transition-colors ${
           isHighlighted
             ? 'bg-amber-50 text-amber-900 font-semibold ring-1 ring-amber-400'
             : isSelected

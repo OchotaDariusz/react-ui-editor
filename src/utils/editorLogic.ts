@@ -24,6 +24,11 @@ import type {
 } from '../types/editor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { formatHtmlAttrsForJsx } from './elementMetadata';
+import {
+  escapeHtmlAttr as escapeAttr,
+  escapeHtmlText,
+  escapeJsxText,
+} from './escaping';
 
 export const generateId = (): string =>
   `node_${Math.random().toString(36).slice(2, 9)}`;
@@ -585,12 +590,11 @@ export const toggleNodeVisibilityInTree = (
   };
 };
 
-const escapeAttr = (value: string): string => value.replace(/"/g, '&quot;');
-
 const buildNodeJSX = (
   nodes: NodesMap,
   id: string,
-  indent = '    '
+  indent = '    ',
+  pretty = true
 ): string => {
   const node = nodes[id];
   if (!node) return '';
@@ -608,34 +612,42 @@ const buildNodeJSX = (
     )}"`;
   }
 
+  const nl = pretty ? '\n' : '';
+  const selfSpace = pretty ? ' ' : '';
+  const safeContent = escapeJsxText(node.content || '');
+
   if (isContainerNodeType(node.type)) {
-    if (node.children.length === 0) return `${indent}<div${propsStr} />\n`;
+    if (node.children.length === 0) {
+      return `${indent}<div${propsStr}${selfSpace}/>${nl}`;
+    }
+    const childIndent = pretty ? `${indent}  ` : '';
     const inner = node.children
-      .map((cId) => buildNodeJSX(nodes, cId, indent + '  '))
+      .map((cId) => buildNodeJSX(nodes, cId, childIndent, pretty))
       .join('');
-    return `${indent}<div${propsStr}>\n${inner}${indent}</div>\n`;
+    return `${indent}<div${propsStr}>${nl}${inner}${indent}</div>${nl}`;
   }
   if (node.type === 'Heading') {
-    return `${indent}<h2${propsStr}>${node.content || ''}</h2>\n`;
+    return `${indent}<h2${propsStr}>${safeContent}</h2>${nl}`;
   }
   if (node.type === 'Text') {
-    return `${indent}<p${propsStr}>${node.content || ''}</p>\n`;
+    return `${indent}<p${propsStr}>${safeContent}</p>${nl}`;
   }
   if (node.type === 'Badge') {
-    return `${indent}<span${propsStr}>${node.content || ''}</span>\n`;
+    return `${indent}<span${propsStr}>${safeContent}</span>${nl}`;
   }
   if (node.type === 'Button') {
-    return `${indent}<button type="button"${propsStr}>${node.content || ''}</button>\n`;
+    return `${indent}<button type="button"${propsStr}>${safeContent}</button>${nl}`;
   }
   if (node.type === 'Input') {
-    return `${indent}<input${propsStr} />\n`;
+    return `${indent}<input${propsStr}${selfSpace}/>${nl}`;
   }
   if (node.type === 'Image') {
-    return `${indent}<img${propsStr} />\n`;
+    return `${indent}<img${propsStr}${selfSpace}/>${nl}`;
   }
   if (node.type === 'Icon') {
-    const iconTag = (props.iconName || 'Star').replace(/[^A-Za-z0-9_]/g, '') || 'Star';
-    return `${indent}<${iconTag}${propsStr} />\n`;
+    const iconTag =
+      (props.iconName || 'Star').replace(/[^A-Za-z0-9_]/g, '') || 'Star';
+    return `${indent}<${iconTag}${propsStr}${selfSpace}/>${nl}`;
   }
   return '';
 };
@@ -649,59 +661,6 @@ const collectUsedIconNames = (nodes: NodesMap): string[] => {
     }
   }
   return Array.from(names).sort();
-};
-
-const escapeHtmlText = (value: string): string =>
-  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-const buildNodeJSXMinified = (nodes: NodesMap, id: string): string => {
-  const node = nodes[id];
-  if (!node) return '';
-  const props = node.props || {};
-  const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
-  let propsStr = cleanClass ? ` className="${escapeAttr(cleanClass)}"` : '';
-  propsStr += formatHtmlAttrsForJsx(node.htmlAttrs);
-
-  if (node.type === 'Input' && props.placeholder) {
-    propsStr += ` placeholder="${escapeAttr(props.placeholder)}"`;
-  }
-  if (node.type === 'Image' && props.src) {
-    propsStr += ` src="${escapeAttr(props.src)}" alt="${escapeAttr(
-      node.name || 'image'
-    )}"`;
-  }
-
-  if (isContainerNodeType(node.type)) {
-    if (node.children.length === 0) return `<div${propsStr}/>`;
-    const inner = node.children
-      .map((cId) => buildNodeJSXMinified(nodes, cId))
-      .join('');
-    return `<div${propsStr}>${inner}</div>`;
-  }
-  if (node.type === 'Heading') {
-    return `<h2${propsStr}>${node.content || ''}</h2>`;
-  }
-  if (node.type === 'Text') {
-    return `<p${propsStr}>${node.content || ''}</p>`;
-  }
-  if (node.type === 'Badge') {
-    return `<span${propsStr}>${node.content || ''}</span>`;
-  }
-  if (node.type === 'Button') {
-    return `<button type="button"${propsStr}>${node.content || ''}</button>`;
-  }
-  if (node.type === 'Input') {
-    return `<input${propsStr}/>`;
-  }
-  if (node.type === 'Image') {
-    return `<img${propsStr}/>`;
-  }
-  if (node.type === 'Icon') {
-    const iconTag =
-      (props.iconName || 'Star').replace(/[^A-Za-z0-9_]/g, '') || 'Star';
-    return `<${iconTag}${propsStr}/>`;
-  }
-  return '';
 };
 
 export const generateReactJSX = (
@@ -733,7 +692,7 @@ export const generateReactJSX = (
         `<link rel="canonical" href="${escapeAttr(cleanCanonical)}"/>`
       );
     }
-    const rootMarkupMin = buildNodeJSXMinified(nodes, 'root');
+    const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false);
     const bodyMin =
       seoMinParts.length > 0
         ? `<>${seoMinParts.join('')}${rootMarkupMin}</>`
@@ -763,7 +722,7 @@ export const generateReactJSX = (
   }
 
   if (seoLines.length > 0) {
-    const rootMarkup = buildNodeJSX(nodes, 'root', '      ');
+    const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true);
     return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n  return (\n    <>\n${seoLines.join(
       '\n'
     )}\n${rootMarkup}    </>\n  );\n}\n`;
@@ -772,7 +731,8 @@ export const generateReactJSX = (
   return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n  return (\n${buildNodeJSX(
     nodes,
     'root',
-    '    '
+    '    ',
+    true
   )}  );\n}\n`;
 };
 
@@ -782,12 +742,12 @@ export const serializeNodesToJson = (nodes: NodesMap): string =>
 export const generateNodeJSXSnippet = (
   nodes: NodesMap,
   nodeId: string
-): string => buildNodeJSX(nodes, nodeId, '').trimEnd();
+): string => buildNodeJSX(nodes, nodeId, '', true).trimEnd();
 
 export const generateNodeJSXMinifiedSnippet = (
   nodes: NodesMap,
   nodeId: string
-): string => buildNodeJSXMinified(nodes, nodeId).trim();
+): string => buildNodeJSX(nodes, nodeId, '', false).trim();
 
 export interface SearchableComponent {
   type: string;
@@ -1953,6 +1913,17 @@ export const filterComponentHistory = (
 ): ComponentHistoryEntry[] => {
   if (filter === 'all') return entries;
   return entries.filter((entry) => entry.eventType === filter);
+};
+
+export const reconcileSelectionWithTree = (
+  nodes: NodesMap,
+  selectedIds: string[]
+): string[] => {
+  const valid = selectedIds.filter((id) => Boolean(nodes[id]));
+  if (valid.length === 0) return ['root'];
+  const nonRoot = valid.filter((id) => id !== 'root');
+  if (nonRoot.length > 0) return nonRoot;
+  return ['root'];
 };
 
 export const toggleMultiSelection = (

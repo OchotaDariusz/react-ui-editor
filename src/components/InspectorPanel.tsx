@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlignCenter,
   AlignJustify,
@@ -6,23 +6,20 @@ import {
   AlignRight,
   Bookmark,
   Check,
+  ClipboardCheck,
+  ClipboardCopy,
+  ClipboardPaste,
   Code2,
-  Download,
   FileCode2,
   Files,
   Keyboard,
   LayoutGrid,
   ListChecks,
-  Loader2,
-  MessageSquare,
   Palette,
   PanelRightClose,
-  Plus,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import type {
   BootstrapVersion,
@@ -36,12 +33,11 @@ import type {
   TargetFramework,
   ThemeVarCategory,
   ThemeVariable,
+  UiGraphicFramework,
 } from '../types/editor';
-import {
-  INSPECTOR_TAB_STORAGE_KEY,
-  THEME_PRESETS,
-} from '../constants/editorDefaults';
+import { INSPECTOR_TAB_STORAGE_KEY } from '../constants/editorDefaults';
 import { ICON_LIBRARY } from '../constants/lucideIcons';
+import { AccessibilityAuditPanel } from './AccessibilityAuditPanel';
 import { AlignSection } from './AlignSection';
 import { AutoLayoutSection } from './AutoLayoutSection';
 import { CustomStylesPanel } from './CustomStylesPanel';
@@ -52,11 +48,17 @@ import { ElementMetadataSection } from './ElementMetadataSection';
 import { ExportPreviewPanel } from './ExportPreviewPanel';
 import { GridLayoutPanel } from './GridLayoutPanel';
 import { KeyboardShortcutsPanel } from './KeyboardShortcutsPanel';
+import { NodeCommentsSection } from './NodeCommentsSection';
 import { SeoPreview } from './SeoPreview';
 import { SitemapGenerator } from './SitemapGenerator';
+import { SmartLayoutSection } from './SmartLayoutSection';
+import { ThemeSystemSection } from './ThemeSystemSection';
 import { ThemeUsageDashboard } from './ThemeUsageDashboard';
 import { VariantLibraryDropdown } from './VariantLibraryDropdown';
+import { useTemporaryFlag } from '../hooks/useTemporaryFlag';
 import type { DesignLintIssue } from '../utils/designLint';
+import { readStoredString, writeStoredString } from '../utils/storage';
+import type { StyleClipboardPayload } from '../utils/studioEnhancements';
 import {
   ALIGN_ITEMS_CLASSES,
   BORDER_RADIUS_CLASSES,
@@ -70,17 +72,12 @@ import {
   TRANSITION_DURATION_CLASSES,
   TRANSITION_EASING_CLASSES,
   TRANSITION_PROPERTY_CLASSES,
-  applySmartLayoutClasses,
-  detectMatchingThemePresetId,
   getSharedGroupTokenAcrossNodes,
   getSharedSpacingValueAcrossNodes,
   getSharedTextColorAcrossNodes,
   getTailwindGroupToken,
   getTailwindSpacingValue,
   getTailwindTextColor,
-  normalizeCssVarName,
-  parseImportedTheme,
-  serializeThemeVariablesToJson,
   setTailwindBgColor,
   setTailwindFlexDirection,
   setTailwindFontSize,
@@ -89,12 +86,12 @@ import {
   toggleTailwindGroup,
   type SpacingPrefix,
 } from '../utils/editorLogic';
-import { downloadTextFile } from '../utils/exportFormats';
 import {
-  mergeGeneratedPaletteIntoThemeVars,
-  type GeneratedThemePalette,
-} from '../utils/themePalette';
-import { getNodeComments } from '../utils/nodeComments';
+  TAILWIND_HEIGHT_PRESET_OPTIONS,
+  TAILWIND_WIDTH_PRESET_OPTIONS,
+  applyNamedTailwindSizeToken,
+  extractTailwindSizeTokens,
+} from '../utils/smartGuides';
 import {
   ANIMATION_PRESETS,
   applyAnimationPresetToClassName,
@@ -158,33 +155,45 @@ interface InspectorPanelProps {
   targetFramework: TargetFramework;
   globalAnimationsEnabled: boolean;
   onToggleGlobalAnimations: () => void;
+  styleClipboard: StyleClipboardPayload | null;
+  onCopyStyle: () => void;
+  onPasteStyle: () => void;
+  uiFramework?: UiGraphicFramework;
+  onChangeUiFramework?: (framework: UiGraphicFramework) => void;
+  onConvertCanvasToFramework?: (framework: UiGraphicFramework) => void;
+  onConvertSelectedNodeToFramework?: (framework: UiGraphicFramework) => void;
 }
 
-interface SmartLayoutSuggestion {
-  name: string;
-  description: string;
-  classes: string;
-  patternType: string;
-}
+const INSPECTOR_TABS = [
+  { id: 'properties', label: 'Właściwości', icon: SlidersHorizontal },
+  { id: 'grid-layout', label: 'Grid Layout', icon: LayoutGrid },
+  {
+    id: 'custom-styles',
+    label: 'Styles',
+    icon: Palette,
+    testId: 'tab-custom-styles',
+    ariaLabel: 'Custom Styles',
+  },
+  {
+    id: 'export-preview',
+    label: 'Export Preview',
+    icon: FileCode2,
+    testId: 'tab-export-preview',
+    ariaLabel: 'Export Preview',
+    title: 'Export Preview — surowy kod HTML/JSX zaznaczonego elementu',
+  },
+  { id: 'devtools', label: 'DevTools', icon: Code2 },
+  {
+    id: 'shortcuts',
+    label: 'Shortcuts',
+    icon: Keyboard,
+    title: 'Keyboard Shortcuts',
+  },
+] as const;
 
-function loadInitialInspectorTab(): InspectorTab {
-  try {
-    const saved = localStorage.getItem(INSPECTOR_TAB_STORAGE_KEY);
-    if (
-      saved === 'properties' ||
-      saved === 'grid-layout' ||
-      saved === 'custom-styles' ||
-      saved === 'export-preview' ||
-      saved === 'devtools' ||
-      saved === 'shortcuts'
-    ) {
-      return saved;
-    }
-  } catch {
-    // Ignore localStorage access errors
-  }
-  return 'properties';
-}
+const ALLOWED_INSPECTOR_TABS: readonly InspectorTab[] = INSPECTOR_TABS.map(
+  (t) => t.id
+);
 
 const LAYOUT_OPTIONS = [
   { label: 'Kolumna', cls: 'flex-col' },
@@ -378,192 +387,35 @@ export function InspectorPanel({
   targetFramework,
   globalAnimationsEnabled,
   onToggleGlobalAnimations,
+  styleClipboard,
+  onCopyStyle,
+  onPasteStyle,
+  uiFramework = 'tailwind',
+  onChangeUiFramework,
+  onConvertCanvasToFramework,
+  onConvertSelectedNodeToFramework,
 }: InspectorPanelProps) {
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>(
-    loadInitialInspectorTab
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>(() =>
+    readStoredString<InspectorTab>(
+      INSPECTOR_TAB_STORAGE_KEY,
+      'properties',
+      ALLOWED_INSPECTOR_TABS
+    )
   );
   const [showIndividualSides, setShowIndividualSides] = useState(false);
-  const [showAddVar, setShowAddVar] = useState(false);
-  const [showImportTheme, setShowImportTheme] = useState(false);
-  const [importThemeDraft, setImportThemeDraft] = useState('');
-  const [importThemeError, setImportThemeError] = useState('');
-  const [themeStatusMessage, setThemeStatusMessage] = useState('');
-  const [savedNotice, setSavedNotice] = useState(false);
-  const [smartLayoutGoal, setSmartLayoutGoal] = useState('');
-  const [smartLayoutSuggestions, setSmartLayoutSuggestions] = useState<
-    SmartLayoutSuggestion[]
-  >([]);
-  const [isGeneratingLayout, setIsGeneratingLayout] = useState(false);
-  const [smartLayoutError, setSmartLayoutError] = useState('');
-  const themeFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [newVarName, setNewVarName] = useState('');
-  const [newVarCategory, setNewVarCategory] =
-    useState<ThemeVarCategory>('color');
-  const [newVarValue, setNewVarValue] = useState('#7c3aed');
+  const [savedNotice, triggerSavedNotice, clearSavedNotice] =
+    useTemporaryFlag(1800);
+  const [copiedStyleNotice, triggerCopiedStyleNotice] = useTemporaryFlag(1600);
+  const [pastedStyleNotice, triggerPastedStyleNotice] = useTemporaryFlag(1600);
   const [bulkCustomClasses, setBulkCustomClasses] = useState('');
-  const [aiThemePrompt, setAiThemePrompt] = useState('');
-  const [aiBaseColor, setAiBaseColor] = useState('#d97706');
-  const [useAiBaseColor, setUseAiBaseColor] = useState(false);
-  const [isGeneratingThemePalette, setIsGeneratingThemePalette] =
-    useState(false);
-  const [aiThemePalette, setAiThemePalette] =
-    useState<GeneratedThemePalette | null>(null);
-  const [aiThemeError, setAiThemeError] = useState('');
-  const [commentDraft, setCommentDraft] = useState('');
 
   useEffect(() => {
-    try {
-      localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, inspectorTab);
-    } catch {
-      // Ignore storage errors
-    }
+    writeStoredString(INSPECTOR_TAB_STORAGE_KEY, inspectorTab);
   }, [inspectorTab]);
 
   useEffect(() => {
-    setSmartLayoutSuggestions([]);
-    setSmartLayoutError('');
-    setSavedNotice(false);
-    setCommentDraft('');
-  }, [selectedId]);
-
-  const activeThemePresetId = detectMatchingThemePresetId(themeVars, THEME_PRESETS);
-
-  const handleSuggestSmartLayout = async (goalOverride?: string) => {
-    if (!selectedNode || (selectedNode.type !== 'Container' && selectedNode.type !== 'Grid')) {
-      return;
-    }
-    const activeGoal = (goalOverride ?? smartLayoutGoal).trim();
-    if (goalOverride !== undefined) {
-      setSmartLayoutGoal(goalOverride);
-    }
-    setIsGeneratingLayout(true);
-    setSmartLayoutError('');
-
-    try {
-      const response = await fetch('/api/ai/smart-layout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          node: {
-            id: selectedNode.id,
-            type: selectedNode.type,
-            name: selectedNode.name,
-            className: selectedNode.props.className || '',
-            childrenSummary: (selectedNode.children || [])
-              .map((cid) => nodes[cid])
-              .filter((child): child is EditorNode => Boolean(child))
-              .map((child) => ({
-                type: child.type,
-                name: child.name,
-                content:
-                  child.content ||
-                  child.props.placeholder ||
-                  child.props.iconName ||
-                  '',
-              })),
-          },
-          goal: activeGoal,
-        }),
-      });
-
-      const payload = (await response.json()) as {
-        suggestions?: SmartLayoutSuggestion[];
-        error?: string;
-      };
-
-      if (!response.ok) {
-        setSmartLayoutSuggestions([]);
-        setSmartLayoutError(
-          payload.error || 'Nie udało się pobrać sugestii Smart Layout.'
-        );
-        return;
-      }
-
-      setSmartLayoutSuggestions(
-        Array.isArray(payload.suggestions) ? payload.suggestions : []
-      );
-    } catch {
-      setSmartLayoutSuggestions([]);
-      setSmartLayoutError(
-        'Błąd połączenia z serwerem podczas generowania Smart Layout.'
-      );
-    } finally {
-      setIsGeneratingLayout(false);
-    }
-  };
-
-  const handleGenerateThemePalette = async (promptOverride?: string) => {
-    const activePrompt = (promptOverride ?? aiThemePrompt).trim();
-    if (promptOverride !== undefined) {
-      setAiThemePrompt(promptOverride);
-    }
-
-    if (!activePrompt && !useAiBaseColor) {
-      setAiThemeError(
-        'Podaj opis stylu (np. "warm autumn") lub włącz kolor bazowy.'
-      );
-      return;
-    }
-
-    setIsGeneratingThemePalette(true);
-    setAiThemeError('');
-
-    try {
-      const response = await fetch('/api/ai/theme-palette', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: activePrompt,
-          baseColor: useAiBaseColor ? aiBaseColor : '',
-          currentVariables: themeVars,
-        }),
-      });
-
-      const payload = (await response.json()) as {
-        palette?: GeneratedThemePalette;
-        error?: string;
-      };
-
-      if (!response.ok || !payload.palette) {
-        setAiThemePalette(null);
-        setAiThemeError(
-          payload.error || 'Nie udało się wygenerować palety kolorów AI.'
-        );
-        return;
-      }
-
-      setAiThemePalette(payload.palette);
-    } catch {
-      setAiThemePalette(null);
-      setAiThemeError(
-        'Błąd połączenia z serwerem podczas generowania palety AI.'
-      );
-    } finally {
-      setIsGeneratingThemePalette(false);
-    }
-  };
-
-  const showTemporaryThemeStatus = (msg: string) => {
-    setThemeStatusMessage(msg);
-    window.setTimeout(() => {
-      setThemeStatusMessage((curr) => (curr === msg ? '' : curr));
-    }, 2400);
-  };
-
-  const applyImportedThemeText = (rawText: string) => {
-    const parsed = parseImportedTheme(rawText);
-    if (!parsed.ok) {
-      setImportThemeError(parsed.error);
-      return;
-    }
-    setImportThemeError('');
-    onReplaceThemeVars(parsed.variables);
-    setImportThemeDraft('');
-    setShowImportTheme(false);
-    showTemporaryThemeStatus(
-      `Zaimportowano ${parsed.variables.length} zmiennych motywu`
-    );
-  };
+    clearSavedNotice();
+  }, [selectedId, clearSavedNotice]);
 
   const activeIds =
     selectedIds.length > 1
@@ -694,96 +546,30 @@ export function InspectorPanel({
         aria-label="Tryb inspektora"
         className="grid grid-cols-3 p-1.5 gap-1 border-b border-slate-100 bg-slate-50/70 shrink-0"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={inspectorTab === 'properties'}
-          onClick={() => setInspectorTab('properties')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            inspectorTab === 'properties'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <SlidersHorizontal className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Właściwości
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={inspectorTab === 'grid-layout'}
-          onClick={() => setInspectorTab('grid-layout')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            inspectorTab === 'grid-layout'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <LayoutGrid className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Grid Layout
-        </button>
-        <button
-          type="button"
-          role="tab"
-          data-testid="tab-custom-styles"
-          aria-label="Custom Styles"
-          aria-selected={inspectorTab === 'custom-styles'}
-          onClick={() => setInspectorTab('custom-styles')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            inspectorTab === 'custom-styles'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <Palette className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Styles
-        </button>
-        <button
-          type="button"
-          role="tab"
-          data-testid="tab-export-preview"
-          title="Export Preview — surowy kod HTML/JSX zaznaczonego elementu"
-          aria-label="Export Preview"
-          aria-selected={inspectorTab === 'export-preview'}
-          onClick={() => setInspectorTab('export-preview')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            inspectorTab === 'export-preview'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <FileCode2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Export Preview
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={inspectorTab === 'devtools'}
-          onClick={() => setInspectorTab('devtools')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            inspectorTab === 'devtools'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <Code2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-          DevTools
-        </button>
-        <button
-          type="button"
-          role="tab"
-          title="Keyboard Shortcuts"
-          aria-selected={inspectorTab === 'shortcuts'}
-          onClick={() => setInspectorTab('shortcuts')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            inspectorTab === 'shortcuts'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <Keyboard className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Shortcuts
-        </button>
+        {INSPECTOR_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = inspectorTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              data-testid={'testId' in tab ? tab.testId : undefined}
+              title={'title' in tab ? tab.title : undefined}
+              aria-label={'ariaLabel' in tab ? tab.ariaLabel : undefined}
+              aria-selected={isActive}
+              onClick={() => setInspectorTab(tab.id)}
+              className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                isActive
+                  ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+              }`}
+            >
+              <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {inspectorTab === 'shortcuts' ? (
@@ -835,6 +621,9 @@ export function InspectorPanel({
           onUpdateNodeMaterialMeta={onUpdateNodeMaterialMeta}
           onUpdateThemeVar={onUpdateThemeVar}
           onInsertBlueprint={onInsertBlueprint}
+          uiFramework={uiFramework}
+          onChangeUiFramework={onChangeUiFramework}
+          onConvertCanvasToFramework={onConvertCanvasToFramework}
         />
       ) : inspectorTab === 'devtools' ? (
         <DevToolsPanel
@@ -923,8 +712,7 @@ export function InspectorPanel({
                 aria-label="Zapisz jako komponent"
                 onClick={() => {
                   onSaveAsComponent();
-                  setSavedNotice(true);
-                  window.setTimeout(() => setSavedNotice(false), 1800);
+                  triggerSavedNotice();
                 }}
                 className={`flex items-center justify-center gap-1.5 py-1.5 px-2 border rounded-lg text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                   savedNotice
@@ -941,6 +729,58 @@ export function InspectorPanel({
               </button>
             </div>
           )}
+
+          <div
+            data-testid="style-clipboard-controls"
+            className="grid grid-cols-2 gap-2"
+          >
+            <button
+              type="button"
+              data-testid="copy-node-style-btn"
+              disabled={isMultiSelect || !selectedNode}
+              title="Kopiuj styl warstwy: klasy Tailwind, własny CSS i zmienne motywu (Ctrl+Alt+C)"
+              onClick={() => {
+                onCopyStyle();
+                triggerCopiedStyleNotice();
+              }}
+              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 border rounded-lg text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                copiedStyleNotice
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                  : 'bg-slate-50 hover:bg-indigo-50 border-slate-200 hover:border-indigo-300 text-slate-700 hover:text-indigo-700'
+              }`}
+            >
+              {copiedStyleNotice ? (
+                <ClipboardCheck className="w-3.5 h-3.5" />
+              ) : (
+                <ClipboardCopy className="w-3.5 h-3.5" />
+              )}
+              {copiedStyleNotice ? 'Skopiowano styl' : 'Kopiuj styl'}
+            </button>
+            <button
+              type="button"
+              data-testid="paste-node-style-btn"
+              disabled={!styleClipboard}
+              title={
+                styleClipboard
+                  ? `Wklej styl z „${styleClipboard.sourceNodeName}” (Ctrl+Alt+V)`
+                  : 'Najpierw skopiuj styl dowolnej warstwy (Ctrl+Alt+C)'
+              }
+              onClick={() => {
+                onPasteStyle();
+                triggerPastedStyleNotice();
+              }}
+              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 border rounded-lg text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                pastedStyleNotice
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                  : styleClipboard
+                    ? 'bg-indigo-50/70 hover:bg-indigo-100 border-indigo-200 text-indigo-800'
+                    : 'bg-slate-50 border-slate-200 text-slate-400'
+              }`}
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              {pastedStyleNotice ? 'Wklejono styl' : 'Wklej styl'}
+            </button>
+          </div>
 
           {!isMultiSelect && selectedNode && (
             <ElementMetadataSection
@@ -1004,125 +844,13 @@ export function InspectorPanel({
             selectedNode &&
             (selectedNode.type === 'Container' ||
               selectedNode.type === 'Grid') && (
-              <section
-                aria-label="Smart Layout"
-                className="space-y-2.5 p-3 bg-indigo-50/50 rounded-xl border border-indigo-200/80"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                    <h3 className="text-[11px] font-bold text-indigo-950 tracking-wide">
-                      Smart Layout
-                    </h3>
-                  </div>
-                  <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-[10px] font-semibold text-indigo-700">
-                    AI
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap gap-1">
-                  {[
-                    'Centered card',
-                    'Sidebar-content layout',
-                    'Header row',
-                    'Auto-align center',
-                    'Justify-between row',
-                  ].map((presetLabel) => (
-                    <button
-                      key={presetLabel}
-                      type="button"
-                      disabled={isGeneratingLayout}
-                      onClick={() => void handleSuggestSmartLayout(presetLabel)}
-                      className="px-2 py-0.5 bg-white hover:bg-indigo-100/70 border border-indigo-200 rounded text-[10px] font-medium text-indigo-800 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                    >
-                      {presetLabel}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    aria-label="Cel układu Smart Layout"
-                    placeholder="np. Centered card, items-center, justify-between..."
-                    value={smartLayoutGoal}
-                    onChange={(e) => setSmartLayoutGoal(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void handleSuggestSmartLayout();
-                      }
-                    }}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-indigo-200 rounded-md text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Zaproponuj układ Smart Layout AI"
-                    disabled={isGeneratingLayout}
-                    onClick={() => void handleSuggestSmartLayout()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shrink-0"
-                  >
-                    {isGeneratingLayout ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="w-3.5 h-3.5" />
-                    )}
-                    {isGeneratingLayout ? 'Analiza...' : 'Sugeruj'}
-                  </button>
-                </div>
-
-                {smartLayoutError && (
-                  <p
-                    role="alert"
-                    className="p-2 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-700 leading-snug"
-                  >
-                    {smartLayoutError}
-                  </p>
-                )}
-
-                {smartLayoutSuggestions.length > 0 && (
-                  <div className="space-y-1.5">
-                    {smartLayoutSuggestions.map((item) => (
-                      <div
-                        key={`${item.name}-${item.classes}`}
-                        className="p-2 bg-white border border-indigo-200/80 rounded-lg space-y-1.5"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-800 truncate">
-                              {item.name}
-                            </div>
-                            {item.description && (
-                              <p className="text-[10px] text-slate-500 leading-snug">
-                                {item.description}
-                              </p>
-                            )}
-                          </div>
-                          <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 shrink-0">
-                            {item.patternType}
-                          </span>
-                        </div>
-                        <code className="block text-[10px] font-mono text-slate-700 bg-slate-50 border border-slate-200/80 rounded px-1.5 py-1 break-words">
-                          {item.classes}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const updated = applySmartLayoutClasses(
-                              selectedNode.props.className || '',
-                              item.classes
-                            );
-                            onUpdateNode('className', updated, true);
-                          }}
-                          className="w-full py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded text-[11px] font-semibold text-indigo-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                        >
-                          Zastosuj układ
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
+              <SmartLayoutSection
+                selectedNode={selectedNode}
+                nodes={nodes}
+                onApplyClassName={(updated) =>
+                  onUpdateNode('className', updated, true)
+                }
+              />
             )}
 
           {!isMultiSelect && selectedNode?.type === 'Container' && (
@@ -1362,6 +1090,116 @@ export function InspectorPanel({
                 {sidesVisible ? 'Ukryj strony' : 'Strony (T/R/B/L)'}
               </button>
             </div>
+
+            {!isMultiSelect && (() => {
+              const { widthToken, heightToken } =
+                extractTailwindSizeTokens(classNameValue);
+              const hasCustomWidth =
+                Boolean(widthToken) &&
+                !TAILWIND_WIDTH_PRESET_OPTIONS.some((o) => o.value === widthToken);
+              const hasCustomHeight =
+                Boolean(heightToken) &&
+                !TAILWIND_HEIGHT_PRESET_OPTIONS.some((o) => o.value === heightToken);
+
+              return (
+                <div
+                  data-testid="inspector-size-section"
+                  className="space-y-1.5 pb-2 border-b border-slate-200/70"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="block text-[11px] font-semibold text-slate-600">
+                      Rozmiar (Tailwind w-/h-)
+                    </span>
+                    {(widthToken || heightToken) && (
+                      <button
+                        type="button"
+                        data-testid="inspector-size-reset-btn"
+                        onClick={() => {
+                          const clearedW = applyNamedTailwindSizeToken(
+                            classNameValue,
+                            'w',
+                            ''
+                          );
+                          const clearedBoth = applyNamedTailwindSizeToken(
+                            clearedW,
+                            'h',
+                            ''
+                          );
+                          onUpdateNode('className', clearedBoth, true);
+                        }}
+                        className="text-[10px] font-semibold text-slate-500 hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded px-1"
+                      >
+                        Resetuj
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="block space-y-1">
+                      <span className="block text-[10px] text-slate-500 font-mono">
+                        Width (w-)
+                      </span>
+                      <select
+                        data-testid="inspector-width-select"
+                        aria-label="Szerokość Tailwind (w-)"
+                        value={widthToken}
+                        onChange={(e) =>
+                          onUpdateNode(
+                            'className',
+                            applyNamedTailwindSizeToken(
+                              classNameValue,
+                              'w',
+                              e.target.value
+                            ),
+                            true
+                          )
+                        }
+                        className="w-full px-2 py-1 bg-white border border-slate-200 rounded-md text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        {hasCustomWidth && (
+                          <option value={widthToken}>{widthToken}</option>
+                        )}
+                        {TAILWIND_WIDTH_PRESET_OPTIONS.map((opt) => (
+                          <option key={opt.label} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="block text-[10px] text-slate-500 font-mono">
+                        Height (h-)
+                      </span>
+                      <select
+                        data-testid="inspector-height-select"
+                        aria-label="Wysokość Tailwind (h-)"
+                        value={heightToken}
+                        onChange={(e) =>
+                          onUpdateNode(
+                            'className',
+                            applyNamedTailwindSizeToken(
+                              classNameValue,
+                              'h',
+                              e.target.value
+                            ),
+                            true
+                          )
+                        }
+                        className="w-full px-2 py-1 bg-white border border-slate-200 rounded-md text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        {hasCustomHeight && (
+                          <option value={heightToken}>{heightToken}</option>
+                        )}
+                        {TAILWIND_HEIGHT_PRESET_OPTIONS.map((opt) => (
+                          <option key={opt.label} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="space-y-1.5">
               <span className="block text-[11px] font-semibold text-slate-600">
@@ -2086,602 +1924,31 @@ export function InspectorPanel({
             }}
           />
 
-          <section
-            aria-label="Theme"
-            className="space-y-3 p-3 bg-slate-50 rounded-xl border border-slate-200/80"
-          >
-            <div className="flex items-center justify-between gap-1.5">
-              <h3 className="text-[11px] font-bold text-slate-500 tracking-wide">
-                Theme
-              </h3>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-expanded={showImportTheme}
-                  onClick={() => {
-                    setShowImportTheme((prev) => !prev);
-                    setShowAddVar(false);
-                    setImportThemeError('');
-                  }}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded px-1.5 py-0.5 bg-white border border-slate-200"
-                >
-                  <Upload className="w-3 h-3" />
-                  {showImportTheme ? 'Zamknij' : 'Importuj'}
-                </button>
-                <button
-                  type="button"
-                  title="Eksportuj zmienne motywu do JSON"
-                  aria-label="Eksportuj motyw JSON"
-                  onClick={() => {
-                    downloadTextFile(
-                      serializeThemeVariablesToJson(themeVars),
-                      'theme-tokens.json',
-                      'application/json;charset=utf-8'
-                    );
-                    showTemporaryThemeStatus('Wyeksportowano theme-tokens.json');
-                  }}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded px-1.5 py-0.5 bg-white border border-slate-200"
-                >
-                  <Download className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddVar((prev) => !prev);
-                    setShowImportTheme(false);
-                  }}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded px-1"
-                >
-                  <Plus className="w-3 h-3" />
-                  {showAddVar ? 'Anuluj' : 'Dodaj'}
-                </button>
-              </div>
-            </div>
-
-            {themeStatusMessage && (
-              <div
-                role="status"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium"
-              >
-                <Check className="w-3.5 h-3.5 shrink-0" />
-                <span>{themeStatusMessage}</span>
-              </div>
-            )}
-
-            <div
-              data-testid="ai-theme-palette-card"
-              className="p-2.5 rounded-lg bg-indigo-50/50 border border-indigo-200/80 space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span className="text-[11px] font-bold text-indigo-950">
-                    Generator palety AI
-                  </span>
-                </div>
-                <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-[10px] font-semibold text-indigo-700">
-                  AI
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-1">
-                {['warm autumn', 'cyberpunk neon', 'nordic sage'].map(
-                  (presetPrompt) => (
-                    <button
-                      key={presetPrompt}
-                      type="button"
-                      disabled={isGeneratingThemePalette}
-                      onClick={() => void handleGenerateThemePalette(presetPrompt)}
-                      className="px-2 py-0.5 bg-white hover:bg-indigo-100/70 border border-indigo-200 rounded text-[10px] font-medium text-indigo-800 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                    >
-                      {presetPrompt}
-                    </button>
-                  )
-                )}
-              </div>
-
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  data-testid="ai-theme-prompt-input"
-                  aria-label="Opis palety kolorów AI"
-                  placeholder="np. warm autumn, cyberpunk neon..."
-                  value={aiThemePrompt}
-                  onChange={(e) => setAiThemePrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleGenerateThemePalette();
-                    }
-                  }}
-                  className="flex-1 min-w-0 px-2 py-1.5 bg-white border border-indigo-200 rounded-md text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                <button
-                  type="button"
-                  data-testid="ai-theme-generate-btn"
-                  aria-label="Generuj paletę kolorów AI"
-                  disabled={isGeneratingThemePalette}
-                  onClick={() => void handleGenerateThemePalette()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shrink-0"
-                >
-                  {isGeneratingThemePalette ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  {isGeneratingThemePalette ? 'Tworzę...' : 'Generuj'}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-0.5">
-                <label className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-600 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    data-testid="ai-theme-base-color-toggle"
-                    checked={useAiBaseColor}
-                    onChange={(e) => setUseAiBaseColor(e.target.checked)}
-                    className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  <span>Kolor bazowy</span>
-                </label>
-
-                {useAiBaseColor && (
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="color"
-                      data-testid="ai-theme-base-color-input"
-                      aria-label="Wybierz kolor bazowy palety AI"
-                      value={aiBaseColor}
-                      onChange={(e) => setAiBaseColor(e.target.value)}
-                      className="w-6 h-5 rounded border border-indigo-200 cursor-pointer bg-white p-0.5"
-                    />
-                    <span className="text-[10px] font-mono text-slate-600">
-                      {aiBaseColor}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {aiThemeError && (
-                <p
-                  role="alert"
-                  data-testid="ai-theme-error"
-                  className="p-2 rounded-md bg-red-50 border border-red-200 text-[11px] text-red-700 leading-snug"
-                >
-                  {aiThemeError}
-                </p>
-              )}
-
-              {aiThemePalette && (
-                <div
-                  data-testid="ai-theme-preview"
-                  className="p-2 bg-white border border-indigo-200/80 rounded-lg space-y-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-800 truncate">
-                        {aiThemePalette.paletteName}
-                      </div>
-                      {aiThemePalette.rationale && (
-                        <p className="text-[10px] text-slate-500 leading-snug">
-                          {aiThemePalette.rationale}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    {aiThemePalette.colors.map((c) => (
-                      <div
-                        key={c.name}
-                        className="flex items-center justify-between gap-2 text-[10px] py-0.5"
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <svg
-                            viewBox="0 0 12 12"
-                            className="w-3.5 h-3.5 rounded-xs border border-slate-300 shrink-0"
-                            aria-hidden="true"
-                          >
-                            <rect width="12" height="12" fill={c.value} />
-                          </svg>
-                          <span className="font-mono text-slate-700 truncate">
-                            {c.name}
-                          </span>
-                        </div>
-                        <span className="font-mono text-slate-500 shrink-0">
-                          {c.value}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    data-testid="ai-theme-apply-btn"
-                    onClick={() => {
-                      const nextVars = mergeGeneratedPaletteIntoThemeVars(
-                        themeVars,
-                        aiThemePalette.colors
-                      );
-                      onReplaceThemeVars(nextVars);
-                      showTemporaryThemeStatus(
-                        `Zastosowano paletę AI: ${aiThemePalette.paletteName}`
-                      );
-                    }}
-                    className="w-full py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded text-[11px] font-semibold text-indigo-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                  >
-                    Zastosuj paletę
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="inspector-theme-presets"
-                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600"
-                  >
-                    <Palette className="w-3 h-3 text-slate-400" />
-                    Presets
-                  </label>
-                  {activeThemePresetId && (
-                    <span className="text-[10px] font-medium text-blue-600">
-                      Aktywny preset
-                    </span>
-                  )}
-                </div>
-                <select
-                  id="inspector-theme-presets"
-                  aria-label="Presets"
-                  value={activeThemePresetId || ''}
-                  onChange={(e) => {
-                    const preset = THEME_PRESETS.find(
-                      (p) => p.id === e.target.value
-                    );
-                    if (!preset) return;
-                    onReplaceThemeVars(
-                      preset.variables.map((v) => ({ ...v }))
-                    );
-                    showTemporaryThemeStatus(`Zastosowano: ${preset.name}`);
-                  }}
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-md text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  {!activeThemePresetId && (
-                    <option value="">Własny motyw (Custom)</option>
-                  )}
-                  {THEME_PRESETS.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div
-                role="group"
-                aria-label="Presety motywu"
-                className="grid grid-cols-2 gap-1.5"
-              >
-                {THEME_PRESETS.map((preset) => {
-                  const isActive = activeThemePresetId === preset.id;
-                  const swatches = preset.variables
-                    .filter((v) => v.category === 'color')
-                    .slice(0, 3);
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      aria-pressed={isActive}
-                      title={preset.description}
-                      onClick={() => {
-                        onReplaceThemeVars(
-                          preset.variables.map((v) => ({ ...v }))
-                        );
-                        showTemporaryThemeStatus(`Zastosowano: ${preset.name}`);
-                      }}
-                      className={`p-2 rounded-lg border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                        isActive
-                          ? 'bg-blue-50/80 border-blue-400 text-blue-900 shadow-xs'
-                          : 'bg-white border-slate-200 hover:border-blue-300 text-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <div className="flex items-center gap-1">
-                          {swatches.map((sw) => (
-                            <svg
-                              key={sw.id}
-                              viewBox="0 0 12 12"
-                              className="w-3 h-3 rounded-xs border border-slate-300/80 shrink-0"
-                              aria-hidden="true"
-                            >
-                              <rect width="12" height="12" fill={sw.value} />
-                            </svg>
-                          ))}
-                        </div>
-                        {isActive && (
-                          <Check className="w-3 h-3 text-blue-600 shrink-0" />
-                        )}
-                      </div>
-                      <span className="block text-[11px] font-semibold leading-tight truncate">
-                        {preset.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {showImportTheme && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  applyImportedThemeText(importThemeDraft);
-                }}
-                className="p-2.5 bg-white border border-slate-200 rounded-lg space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-slate-700">
-                    Importuj motyw (JSON / CSS)
-                  </span>
-                  <input
-                    ref={themeFileInputRef}
-                    type="file"
-                    accept=".json,.css,application/json,text/css"
-                    aria-label="Wczytaj plik motywu (.json lub .css)"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      try {
-                        const text = await file.text();
-                        setImportThemeDraft(text);
-                        applyImportedThemeText(text);
-                      } catch {
-                        setImportThemeError('Nie udało się odczytać pliku motywu.');
-                      } finally {
-                        e.target.value = '';
-                      }
-                    }}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => themeFileInputRef.current?.click()}
-                    className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold rounded border border-slate-200 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                  >
-                    Wybierz plik
-                  </button>
-                </div>
-
-                <textarea
-                  aria-label="Wklej JSON lub CSS motywu"
-                  rows={4}
-                  value={importThemeDraft}
-                  onChange={(e) => {
-                    setImportThemeDraft(e.target.value);
-                    if (importThemeError) setImportThemeError('');
-                  }}
-                  placeholder={`:root { --color-primary: #6750A4; }\nlub JSON: { "--color-primary": "#6750A4" }`}
-                  className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded text-[11px] font-mono text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
-                />
-
-                {importThemeError && (
-                  <p role="alert" className="text-[11px] font-medium text-red-600">
-                    {importThemeError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  className="w-full py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                >
-                  Zastosuj importowany motyw
-                </button>
-              </form>
-            )}
-
-            {showAddVar && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const normalized = normalizeCssVarName(newVarName);
-                  if (!normalized || !newVarValue.trim()) return;
-                  onAddThemeVar(normalized, newVarValue.trim(), newVarCategory);
-                  setNewVarName('');
-                  setNewVarValue(newVarCategory === 'color' ? '#7c3aed' : '1.25rem');
-                  setShowAddVar(false);
-                }}
-                className="p-2.5 bg-white border border-slate-200 rounded-lg space-y-2"
-              >
-                <input
-                  type="text"
-                  aria-label="Nazwa zmiennej CSS"
-                  placeholder="np. --color-accent"
-                  value={newVarName}
-                  onChange={(e) => setNewVarName(e.target.value)}
-                  className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <select
-                    aria-label="Kategoria zmiennej"
-                    value={newVarCategory}
-                    onChange={(e) => {
-                      const nextCat = e.target.value as ThemeVarCategory;
-                      setNewVarCategory(nextCat);
-                      setNewVarValue(nextCat === 'color' ? '#7c3aed' : '1.25rem');
-                    }}
-                    className="px-2 py-1 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="color">Kolor</option>
-                    <option value="fontSize">Rozmiar fontu</option>
-                  </select>
-                  <input
-                    type="text"
-                    aria-label="Wartość zmiennej CSS"
-                    placeholder={
-                      newVarCategory === 'color' ? '#7c3aed' : '1.25rem'
-                    }
-                    value={newVarValue}
-                    onChange={(e) => setNewVarValue(e.target.value)}
-                    className="px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                >
-                  Zapisz zmienną
-                </button>
-              </form>
-            )}
-
-            <div className="space-y-2">
-              {themeVars.map((item) => {
-                const isColor = item.category === 'color';
-                const textVarClass = `text-[var(${item.name})]`;
-                const bgVarClass = `bg-[var(${item.name})]`;
-                const sizeVarClass = `text-[length:var(${item.name})]`;
-
-                const isTextApplied = isMultiSelect
-                  ? activeIds.every((id) =>
-                      (nodes[id]?.props.className || '')
-                        .split(/\s+/)
-                        .includes(textVarClass)
-                    )
-                  : classTokens.includes(textVarClass);
-                const isBgApplied = isMultiSelect
-                  ? activeIds.every((id) =>
-                      (nodes[id]?.props.className || '')
-                        .split(/\s+/)
-                        .includes(bgVarClass)
-                    )
-                  : classTokens.includes(bgVarClass);
-                const isSizeApplied = isMultiSelect
-                  ? activeIds.every((id) =>
-                      (nodes[id]?.props.className || '')
-                        .split(/\s+/)
-                        .includes(sizeVarClass)
-                    )
-                  : classTokens.includes(sizeVarClass);
-
-                return (
-                  <div
-                    key={item.id}
-                    className="p-2 bg-white border border-slate-200/90 rounded-lg space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className="text-[10px] font-mono font-semibold text-slate-700 truncate"
-                        title={item.name}
-                      >
-                        {item.name}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Usuń ${item.name}`}
-                        onClick={() => onDeleteThemeVar(item.id)}
-                        className="p-0.5 text-slate-400 hover:text-red-600 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 shrink-0"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="color"
-                        data-testid={`theme-var-color-${item.id}`}
-                        aria-label={`Wybierz kolor ${item.name}`}
-                        value={
-                          /^#[0-9a-fA-F]{6}$/.test(item.value)
-                            ? item.value
-                            : '#2563eb'
-                        }
-                        onChange={(e) =>
-                          onUpdateThemeVar(item.id, e.target.value)
-                        }
-                        className="w-6 h-6 p-0.5 bg-white border border-slate-200 rounded cursor-pointer shrink-0"
-                      />
-                      <input
-                        type="text"
-                        aria-label={`Wartość ${item.name}`}
-                        value={item.value}
-                        onChange={(e) =>
-                          onUpdateThemeVar(item.id, e.target.value)
-                        }
-                        className="flex-1 min-w-0 px-2 py-1 bg-slate-50 border border-slate-200 rounded text-[11px] font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                      {isColor ? (
-                        <>
-                          <button
-                            type="button"
-                            title={`Zastosuj ${textVarClass}`}
-                            aria-label={`Zastosuj kolor tekstu ${item.name}`}
-                            aria-pressed={isTextApplied}
-                            onClick={() =>
-                              applyClassUpdate((curr) =>
-                                setTailwindTextColor(
-                                  curr,
-                                  isTextApplied ? '' : textVarClass
-                                )
-                              )
-                            }
-                            className={`px-1.5 py-1 border rounded text-[10px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                              isTextApplied
-                                ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold'
-                                : 'bg-slate-50 hover:bg-blue-50 border-slate-200 text-slate-600'
-                            }`}
-                          >
-                            Text
-                          </button>
-                          <button
-                            type="button"
-                            title={`Zastosuj ${bgVarClass}`}
-                            aria-label={`Zastosuj tło ${item.name}`}
-                            aria-pressed={isBgApplied}
-                            onClick={() =>
-                              applyClassUpdate((curr) =>
-                                setTailwindBgColor(
-                                  curr,
-                                  isBgApplied ? '' : bgVarClass
-                                )
-                              )
-                            }
-                            className={`px-1.5 py-1 border rounded text-[10px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                              isBgApplied
-                                ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold'
-                                : 'bg-slate-50 hover:bg-blue-50 border-slate-200 text-slate-600'
-                            }`}
-                          >
-                            Bg
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          title={`Zastosuj ${sizeVarClass}`}
-                          aria-label={`Zastosuj rozmiar ${item.name}`}
-                          aria-pressed={isSizeApplied}
-                          onClick={() =>
-                            applyClassUpdate((curr) =>
-                              setTailwindFontSize(
-                                curr,
-                                isSizeApplied ? '' : sizeVarClass
-                              )
-                            )
-                          }
-                          className={`px-2 py-1 border rounded text-[10px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                            isSizeApplied
-                              ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold'
-                              : 'bg-slate-50 hover:bg-blue-50 border-slate-200 text-slate-600'
-                          }`}
-                        >
-                          Size
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          <ThemeSystemSection
+            nodes={nodes}
+            selectedNode={selectedNode}
+            activeIds={activeIds}
+            isMultiSelect={isMultiSelect}
+            classTokens={classTokens}
+            themeVars={themeVars}
+            uiFramework={uiFramework}
+            tailwindVersion={tailwindVersion}
+            bootstrapVersion={bootstrapVersion}
+            enableMd2={enableMd2}
+            enableMd3={enableMd3}
+            onChangeTailwindVersion={onChangeTailwindVersion}
+            onChangeBootstrapVersion={onChangeBootstrapVersion}
+            onToggleEnableMd2={onToggleEnableMd2}
+            onToggleEnableMd3={onToggleEnableMd3}
+            onChangeUiFramework={onChangeUiFramework}
+            onConvertCanvasToFramework={onConvertCanvasToFramework}
+            onConvertSelectedNodeToFramework={onConvertSelectedNodeToFramework}
+            onAddThemeVar={onAddThemeVar}
+            onUpdateThemeVar={onUpdateThemeVar}
+            onDeleteThemeVar={onDeleteThemeVar}
+            onReplaceThemeVars={onReplaceThemeVars}
+            onApplyClassUpdate={applyClassUpdate}
+          />
 
           <DesignLintPanel
             selectedId={selectedId}
@@ -2690,6 +1957,14 @@ export function InspectorPanel({
             onSelectNode={onSelectNode}
             onFixIssue={onFixDesignLintIssue}
             onFixAll={onFixAllDesignLint}
+          />
+
+          <AccessibilityAuditPanel
+            nodes={nodes}
+            themeVars={themeVars}
+            selectedId={selectedId}
+            onSelectNode={onSelectNode}
+            onReplaceNodes={onReplaceNodes}
           />
 
           <section
@@ -2821,100 +2096,11 @@ export function InspectorPanel({
           )}
 
           {!isMultiSelect && selectedNode && (
-            <section
-              aria-label="Comments"
-              data-testid="inspector-comments-section"
-              className="space-y-2.5 p-3 bg-amber-50/40 rounded-xl border border-amber-200/80"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <MessageSquare className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <h3 className="text-[11px] font-bold text-slate-700 tracking-wide">
-                    Comments
-                  </h3>
-                </div>
-                <span className="text-[10px] font-mono font-semibold text-amber-700 tabular-nums">
-                  {getNodeComments(selectedNode).length}
-                </span>
-              </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const trimmed = commentDraft.trim();
-                  if (!trimmed) return;
-                  onAddNodeComment(selectedNode.id, trimmed);
-                  setCommentDraft('');
-                }}
-                className="flex gap-1.5"
-              >
-                <input
-                  type="text"
-                  data-testid="node-comment-input"
-                  aria-label="Notatka do komponentu"
-                  placeholder="Dodaj notatkę do komponentu..."
-                  value={commentDraft}
-                  onChange={(e) => setCommentDraft(e.target.value)}
-                  className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-amber-200 rounded-md text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-                <button
-                  type="submit"
-                  data-testid="add-node-comment-btn"
-                  disabled={!commentDraft.trim()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:bg-amber-300 text-white text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Dodaj
-                </button>
-              </form>
-
-              {getNodeComments(selectedNode).length > 0 ? (
-                <div
-                  data-testid="node-comment-list"
-                  className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5"
-                >
-                  {getNodeComments(selectedNode).map((comment) => {
-                    const formattedTime = new Date(
-                      comment.createdAt
-                    ).toLocaleTimeString('pl-PL', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    });
-                    return (
-                      <div
-                        key={comment.id}
-                        data-testid={`node-comment-item-${comment.id}`}
-                        className="p-2 bg-white border border-amber-200/80 rounded-lg flex items-start justify-between gap-2"
-                      >
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <p className="text-xs text-slate-800 leading-snug break-words">
-                            {comment.text}
-                          </p>
-                          <span className="block text-[10px] font-mono text-slate-400">
-                            {formattedTime}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          data-testid={`delete-node-comment-btn-${comment.id}`}
-                          aria-label="Usuń notatkę"
-                          onClick={() =>
-                            onDeleteNodeComment(selectedNode.id, comment.id)
-                          }
-                          className="p-1 text-slate-400 hover:text-red-600 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 shrink-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="text-[10px] text-slate-500">
-                  Brak notatek dla tego elementu. Dodane komentarze pojawią się w drzewie warstw.
-                </p>
-              )}
-            </section>
+            <NodeCommentsSection
+              selectedNode={selectedNode}
+              onAddNodeComment={onAddNodeComment}
+              onDeleteNodeComment={onDeleteNodeComment}
+            />
           )}
 
           {!isMultiSelect && selectedNode && (

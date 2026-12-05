@@ -7,7 +7,15 @@ export interface RectBox {
   height: number;
 }
 
-export type ResizeHandleDirection = 'e' | 's' | 'se';
+export type ResizeHandleDirection =
+  | 'n'
+  | 'e'
+  | 's'
+  | 'w'
+  | 'ne'
+  | 'nw'
+  | 'se'
+  | 'sw';
 
 export interface SnapGuideLine {
   id: string;
@@ -38,8 +46,8 @@ export interface ActiveSmartGuidesState {
 }
 
 export const DEFAULT_SNAP_THRESHOLD_PX = 6;
-const MIN_RESIZE_WIDTH_PX = 24;
-const MIN_RESIZE_HEIGHT_PX = 20;
+export const MIN_RESIZE_WIDTH_PX = 24;
+export const MIN_RESIZE_HEIGHT_PX = 20;
 
 interface AnchorTarget {
   value: number;
@@ -188,7 +196,6 @@ function dedupeGuides(guides: SnapGuideLine[]): SnapGuideLine[] {
     if (!existing) {
       map.set(key, guide);
     } else {
-      // Merge span and prefer parent/center labels when overlapping
       map.set(key, {
         ...existing,
         start: Math.min(existing.start, guide.start),
@@ -313,9 +320,71 @@ export function computeDragSmartGuides(
   };
 }
 
+export function isHorizontalHandle(handle: ResizeHandleDirection): boolean {
+  return (
+    handle === 'e' ||
+    handle === 'w' ||
+    handle === 'ne' ||
+    handle === 'nw' ||
+    handle === 'se' ||
+    handle === 'sw'
+  );
+}
+
+export function isVerticalHandle(handle: ResizeHandleDirection): boolean {
+  return (
+    handle === 'n' ||
+    handle === 's' ||
+    handle === 'ne' ||
+    handle === 'nw' ||
+    handle === 'se' ||
+    handle === 'sw'
+  );
+}
+
+/**
+ * Computes the proposed resize bounding box from pointer delta `(dx, dy)`
+ * for any edge ('n', 'e', 's', 'w') or corner ('nw', 'ne', 'sw', 'se') handle.
+ */
+export function computeProposedResizeRect(
+  initialBox: RectBox,
+  handle: ResizeHandleDirection,
+  dx: number,
+  dy: number
+): RectBox {
+  let left = initialBox.left;
+  let top = initialBox.top;
+  let width = initialBox.width;
+  let height = initialBox.height;
+
+  if (handle === 'e' || handle === 'ne' || handle === 'se') {
+    width = Math.max(MIN_RESIZE_WIDTH_PX, initialBox.width + dx);
+  } else if (handle === 'w' || handle === 'nw' || handle === 'sw') {
+    const nextWidth = Math.max(MIN_RESIZE_WIDTH_PX, initialBox.width - dx);
+    left = initialBox.left + (initialBox.width - nextWidth);
+    width = nextWidth;
+  }
+
+  if (handle === 's' || handle === 'se' || handle === 'sw') {
+    height = Math.max(MIN_RESIZE_HEIGHT_PX, initialBox.height + dy);
+  } else if (handle === 'n' || handle === 'ne' || handle === 'nw') {
+    const nextHeight = Math.max(MIN_RESIZE_HEIGHT_PX, initialBox.height - dy);
+    top = initialBox.top + (initialBox.height - nextHeight);
+    height = nextHeight;
+  }
+
+  return {
+    ...initialBox,
+    left,
+    top,
+    width,
+    height,
+  };
+}
+
 /**
  * Computes magnetic snapping and alignment guides when resizing an element
- * from its right ('e'), bottom ('s'), or bottom-right ('se') handle.
+ * from any edge ('n', 'e', 's', 'w') or corner ('ne', 'nw', 'se', 'sw') handle.
  */
 export function computeResizeSmartGuides(
   proposedRect: RectBox,
@@ -330,6 +399,8 @@ export function computeResizeSmartGuides(
     height: Math.max(MIN_RESIZE_HEIGHT_PX, proposedRect.height),
   };
 
+  let snappedLeft = safeRect.left;
+  let snappedTop = safeRect.top;
   let snappedWidth = safeRect.width;
   let snappedHeight = safeRect.height;
   let snappedX = false;
@@ -338,7 +409,12 @@ export function computeResizeSmartGuides(
   const vTargets = getVerticalTargets(parentRect, siblingRects);
   const hTargets = getHorizontalTargets(parentRect, siblingRects);
 
-  if (handle === 'e' || handle === 'se') {
+  const isEast = handle === 'e' || handle === 'ne' || handle === 'se';
+  const isWest = handle === 'w' || handle === 'nw' || handle === 'sw';
+  const isSouth = handle === 's' || handle === 'se' || handle === 'sw';
+  const isNorth = handle === 'n' || handle === 'ne' || handle === 'nw';
+
+  if (isEast) {
     const proposedRight = safeRect.left + safeRect.width;
     const proposedCenterX = safeRect.left + safeRect.width / 2;
 
@@ -346,7 +422,6 @@ export function computeResizeSmartGuides(
     let bestAbs = threshold + 1;
 
     for (const target of vTargets) {
-      // Check right edge alignment
       const rightDelta = target.value - proposedRight;
       if (
         Math.abs(rightDelta) <= threshold &&
@@ -356,7 +431,6 @@ export function computeResizeSmartGuides(
         bestAbs = Math.abs(rightDelta);
         bestDelta = rightDelta;
       }
-      // Check center X alignment (delta on width is 2x center delta)
       const centerDelta = (target.value - proposedCenterX) * 2;
       if (
         Math.abs(target.value - proposedCenterX) <= threshold &&
@@ -372,9 +446,46 @@ export function computeResizeSmartGuides(
       snappedWidth = Math.max(MIN_RESIZE_WIDTH_PX, safeRect.width + bestDelta);
       snappedX = true;
     }
+  } else if (isWest) {
+    const fixedRight = safeRect.left + safeRect.width;
+    const proposedLeft = safeRect.left;
+    const proposedCenterX = safeRect.left + safeRect.width / 2;
+
+    let bestLeftDelta: number | null = null;
+    let bestAbs = threshold + 1;
+
+    for (const target of vTargets) {
+      const leftDelta = target.value - proposedLeft;
+      const candidateW = fixedRight - (proposedLeft + leftDelta);
+      if (
+        Math.abs(leftDelta) <= threshold &&
+        Math.abs(leftDelta) < bestAbs &&
+        candidateW >= MIN_RESIZE_WIDTH_PX
+      ) {
+        bestAbs = Math.abs(leftDelta);
+        bestLeftDelta = leftDelta;
+      }
+
+      const centerDiff = target.value - proposedCenterX;
+      const centerWidthDelta = -centerDiff * 2;
+      if (
+        Math.abs(centerDiff) <= threshold &&
+        Math.abs(centerDiff) < bestAbs &&
+        safeRect.width + centerWidthDelta >= MIN_RESIZE_WIDTH_PX
+      ) {
+        bestAbs = Math.abs(centerDiff);
+        bestLeftDelta = -centerWidthDelta;
+      }
+    }
+
+    if (bestLeftDelta !== null) {
+      snappedLeft = proposedLeft + bestLeftDelta;
+      snappedWidth = Math.max(MIN_RESIZE_WIDTH_PX, fixedRight - snappedLeft);
+      snappedX = true;
+    }
   }
 
-  if (handle === 's' || handle === 'se') {
+  if (isSouth) {
     const proposedBottom = safeRect.top + safeRect.height;
     const proposedCenterY = safeRect.top + safeRect.height / 2;
 
@@ -409,23 +520,64 @@ export function computeResizeSmartGuides(
       );
       snappedY = true;
     }
+  } else if (isNorth) {
+    const fixedBottom = safeRect.top + safeRect.height;
+    const proposedTop = safeRect.top;
+    const proposedCenterY = safeRect.top + safeRect.height / 2;
+
+    let bestTopDelta: number | null = null;
+    let bestAbs = threshold + 1;
+
+    for (const target of hTargets) {
+      const topDelta = target.value - proposedTop;
+      const candidateH = fixedBottom - (proposedTop + topDelta);
+      if (
+        Math.abs(topDelta) <= threshold &&
+        Math.abs(topDelta) < bestAbs &&
+        candidateH >= MIN_RESIZE_HEIGHT_PX
+      ) {
+        bestAbs = Math.abs(topDelta);
+        bestTopDelta = topDelta;
+      }
+
+      const centerDiff = target.value - proposedCenterY;
+      const centerHeightDelta = -centerDiff * 2;
+      if (
+        Math.abs(centerDiff) <= threshold &&
+        Math.abs(centerDiff) < bestAbs &&
+        safeRect.height + centerHeightDelta >= MIN_RESIZE_HEIGHT_PX
+      ) {
+        bestAbs = Math.abs(centerDiff);
+        bestTopDelta = -centerHeightDelta;
+      }
+    }
+
+    if (bestTopDelta !== null) {
+      snappedTop = proposedTop + bestTopDelta;
+      snappedHeight = Math.max(MIN_RESIZE_HEIGHT_PX, fixedBottom - snappedTop);
+      snappedY = true;
+    }
   }
 
   const snappedRect: RectBox = {
     ...safeRect,
+    left: Math.round(snappedLeft),
+    top: Math.round(snappedTop),
     width: Math.round(snappedWidth),
     height: Math.round(snappedHeight),
   };
 
   const guides: SnapGuideLine[] = [];
 
-  if (handle === 'e' || handle === 'se') {
-    const rightVal = snappedRect.left + snappedRect.width;
+  if (isEast || isWest) {
+    const activeEdgeVal = isWest
+      ? snappedRect.left
+      : snappedRect.left + snappedRect.width;
     const centerVal = snappedRect.left + snappedRect.width / 2;
     for (let i = 0; i < vTargets.length; i++) {
       const target = vTargets[i];
       if (
-        Math.abs(rightVal - target.value) <= 1 ||
+        Math.abs(activeEdgeVal - target.value) <= 1 ||
         Math.abs(centerVal - target.value) <= 1
       ) {
         guides.push({
@@ -442,13 +594,15 @@ export function computeResizeSmartGuides(
     }
   }
 
-  if (handle === 's' || handle === 'se') {
-    const bottomVal = snappedRect.top + snappedRect.height;
+  if (isSouth || isNorth) {
+    const activeEdgeVal = isNorth
+      ? snappedRect.top
+      : snappedRect.top + snappedRect.height;
     const centerVal = snappedRect.top + snappedRect.height / 2;
     for (let i = 0; i < hTargets.length; i++) {
       const target = hTargets[i];
       if (
-        Math.abs(bottomVal - target.value) <= 1 ||
+        Math.abs(activeEdgeVal - target.value) <= 1 ||
         Math.abs(centerVal - target.value) <= 1
       ) {
         guides.push({
@@ -473,24 +627,130 @@ export function computeResizeSmartGuides(
   };
 }
 
-const WIDTH_UTILITY_RE = /^w-(?:\[[^\]]+\]|auto|full|screen|svw|lvw|dvw|min|max|fit|px|\d+(?:\.\d+)?|\d+\/\d+)$/;
-const HEIGHT_UTILITY_RE = /^h-(?:\[[^\]]+\]|auto|full|screen|svh|lvh|dvh|min|max|fit|px|\d+(?:\.\d+)?|\d+\/\d+)$/;
+const WIDTH_UTILITY_RE =
+  /^(?:w|max-w|min-w)-(?:\[[^\]]+\]|auto|full|screen|svw|lvw|dvw|min|max|fit|px|none|xs|sm|md|lg|xl|\dxl|\d+(?:\.\d+)?|\d+\/\d+)$/;
+const HEIGHT_UTILITY_RE =
+  /^(?:h|max-h|min-h)-(?:\[[^\]]+\]|auto|full|screen|svh|lvh|dvh|min|max|fit|px|none|\d+(?:\.\d+)?|\d+\/\d+)$/;
+const PURE_WIDTH_TOKEN_RE =
+  /^w-(?:\[[^\]]+\]|auto|full|screen|svw|lvw|dvw|min|max|fit|px|\d+(?:\.\d+)?|\d+\/\d+)$/;
+const PURE_HEIGHT_TOKEN_RE =
+  /^h-(?:\[[^\]]+\]|auto|full|screen|svh|lvh|dvh|min|max|fit|px|\d+(?:\.\d+)?|\d+\/\d+)$/;
+
+export const TAILWIND_SPACING_STEPS = [
+  6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60,
+  64, 72, 80, 96,
+] as const;
+
+export const TAILWIND_WIDTH_PRESET_OPTIONS = [
+  { value: '', label: 'Domyślna (brak)' },
+  { value: 'w-auto', label: 'w-auto' },
+  { value: 'w-full', label: 'w-full (100%)' },
+  { value: 'w-fit', label: 'w-fit' },
+  { value: 'w-1/2', label: 'w-1/2 (50%)' },
+  { value: 'w-32', label: 'w-32 (128px)' },
+  { value: 'w-48', label: 'w-48 (192px)' },
+  { value: 'w-64', label: 'w-64 (256px)' },
+  { value: 'w-80', label: 'w-80 (320px)' },
+  { value: 'w-96', label: 'w-96 (384px)' },
+] as const;
+
+export const TAILWIND_HEIGHT_PRESET_OPTIONS = [
+  { value: '', label: 'Domyślna (brak)' },
+  { value: 'h-auto', label: 'h-auto' },
+  { value: 'h-full', label: 'h-full (100%)' },
+  { value: 'h-fit', label: 'h-fit' },
+  { value: 'h-10', label: 'h-10 (40px)' },
+  { value: 'h-12', label: 'h-12 (48px)' },
+  { value: 'h-24', label: 'h-24 (96px)' },
+  { value: 'h-32', label: 'h-32 (128px)' },
+  { value: 'h-48', label: 'h-48 (192px)' },
+  { value: 'h-64', label: 'h-64 (256px)' },
+] as const;
+
+export function findNearestTailwindScaleToken(
+  axis: 'w' | 'h',
+  px: number
+): { token: string; px: number } | null {
+  if (px > 396) return null;
+  let bestStep: number = TAILWIND_SPACING_STEPS[0];
+  let bestDiff = Infinity;
+  for (const step of TAILWIND_SPACING_STEPS) {
+    const stepPx = step * 4;
+    const diff = Math.abs(stepPx - px);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestStep = step;
+    }
+  }
+  return {
+    token: `${axis}-${bestStep}`,
+    px: bestStep * 4,
+  };
+}
+
+export function extractTailwindSizeTokens(className = ''): {
+  widthToken: string;
+  heightToken: string;
+} {
+  let widthToken = '';
+  let heightToken = '';
+  for (const token of className.split(/\s+/)) {
+    if (!token) continue;
+    if (PURE_WIDTH_TOKEN_RE.test(token)) {
+      widthToken = token;
+    } else if (PURE_HEIGHT_TOKEN_RE.test(token)) {
+      heightToken = token;
+    }
+  }
+  return { widthToken, heightToken };
+}
+
+export function applyNamedTailwindSizeToken(
+  className = '',
+  axis: 'w' | 'h',
+  token: string
+): string {
+  const re = axis === 'w' ? WIDTH_UTILITY_RE : HEIGHT_UTILITY_RE;
+  const filtered = className
+    .split(/\s+/)
+    .filter((t) => Boolean(t) && !re.test(t));
+  const cleanToken = token.trim();
+  if (cleanToken) {
+    filtered.push(cleanToken);
+  }
+  return filtered.join(' ');
+}
+
+export interface ApplySizeClassesOptions {
+  useTailwindScale?: boolean;
+}
 
 /**
- * Replaces conflicting Tailwind width/height tokens with exact arbitrary pixel
- * classes (`w-[NNNpx]`, `h-[NNNpx]`) while preserving all other classes.
+ * Replaces conflicting Tailwind width/height (and min/max constraint) tokens
+ * with arbitrary pixel classes (`w-[NNNpx]`, `h-[NNNpx]`) or standard Tailwind
+ * scale classes (`w-64`, `h-32` when `useTailwindScale` is enabled) while
+ * preserving all other utility classes.
  */
 export function applySizeClassesToClassName(
   className = '',
   widthPx?: number | null,
-  heightPx?: number | null
+  heightPx?: number | null,
+  options?: ApplySizeClassesOptions
 ): string {
   const tokens = className.split(/\s+/).filter(Boolean);
   const filtered = tokens.filter((token) => {
-    if (widthPx !== undefined && widthPx !== null && WIDTH_UTILITY_RE.test(token)) {
+    if (
+      widthPx !== undefined &&
+      widthPx !== null &&
+      WIDTH_UTILITY_RE.test(token)
+    ) {
       return false;
     }
-    if (heightPx !== undefined && heightPx !== null && HEIGHT_UTILITY_RE.test(token)) {
+    if (
+      heightPx !== undefined &&
+      heightPx !== null &&
+      HEIGHT_UTILITY_RE.test(token)
+    ) {
       return false;
     }
     return true;
@@ -498,24 +758,45 @@ export function applySizeClassesToClassName(
 
   if (widthPx !== undefined && widthPx !== null) {
     const clampedW = Math.max(MIN_RESIZE_WIDTH_PX, Math.round(widthPx));
-    filtered.push(`w-[${clampedW}px]`);
+    const scaleMatch = options?.useTailwindScale
+      ? findNearestTailwindScaleToken('w', clampedW)
+      : null;
+    filtered.push(scaleMatch ? scaleMatch.token : `w-[${clampedW}px]`);
   }
   if (heightPx !== undefined && heightPx !== null) {
     const clampedH = Math.max(MIN_RESIZE_HEIGHT_PX, Math.round(heightPx));
-    filtered.push(`h-[${clampedH}px]`);
+    const scaleMatch = options?.useTailwindScale
+      ? findNearestTailwindScaleToken('h', clampedH)
+      : null;
+    filtered.push(scaleMatch ? scaleMatch.token : `h-[${clampedH}px]`);
   }
 
   return filtered.join(' ');
 }
 
+export function formatResizeBadgeText(
+  widthPx: number,
+  heightPx: number,
+  className = ''
+): string {
+  const { widthToken, heightToken } = extractTailwindSizeTokens(className);
+  const dims = `${Math.round(widthPx)} × ${Math.round(heightPx)}`;
+  const tokens = [widthToken, heightToken].filter(Boolean).join(' ');
+  return tokens ? `${dims} · ${tokens}` : `${dims} px`;
+}
+
 const ARBITRARY_WIDTH_PX_RE = /^w-\[(\d+)px\]$/;
 const ARBITRARY_HEIGHT_PX_RE = /^h-\[(\d+)px\]$/;
+const SCALE_WIDTH_RE = /^w-(\d+)$/;
+const SCALE_HEIGHT_RE = /^h-(\d+)$/;
+const SPACING_STEP_SET = new Set<number>(TAILWIND_SPACING_STEPS);
 
 /**
  * Generates deduplicated CSS rules for runtime arbitrary pixel size classes
- * (`w-[NNNpx]`, `h-[NNNpx]`) present in the canvas node tree so resized
- * components visually reflect their exact dimensions immediately without
- * needing a Tailwind rebuild or inline styles.
+ * (`w-[NNNpx]`, `h-[NNNpx]`) and standard Tailwind spacing scale classes
+ * (`w-64`, `h-32`, etc.) present in the canvas node tree so resized components
+ * visually reflect their exact dimensions immediately without needing a
+ * Tailwind rebuild or inline styles.
  */
 export function buildArbitrarySizeCssRules(
   nodes: Record<string, { props?: { className?: string } }>
@@ -538,6 +819,28 @@ export function buildArbitrarySizeCssRules(
       if (hMatch) {
         const px = hMatch[1];
         heightRules.set(px, `.h-\\[${px}px\\] { height: ${px}px !important; }`);
+        continue;
+      }
+      const swMatch = SCALE_WIDTH_RE.exec(token);
+      if (swMatch) {
+        const step = Number(swMatch[1]);
+        if (SPACING_STEP_SET.has(step)) {
+          widthRules.set(
+            `scale-${step}`,
+            `.w-${step} { width: ${step * 4}px !important; }`
+          );
+          continue;
+        }
+      }
+      const shMatch = SCALE_HEIGHT_RE.exec(token);
+      if (shMatch) {
+        const step = Number(shMatch[1]);
+        if (SPACING_STEP_SET.has(step)) {
+          heightRules.set(
+            `scale-${step}`,
+            `.h-${step} { height: ${step * 4}px !important; }`
+          );
+        }
       }
     }
   }

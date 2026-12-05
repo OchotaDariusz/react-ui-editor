@@ -112,29 +112,40 @@ export function SmartGuidesOverlay({ state }: SmartGuidesOverlayProps) {
         );
       })}
 
-      {badgeText && activeBox && (
-        <g data-testid="smart-resize-dimensions-badge">
-          <rect
-            x={Math.max(6, activeBox.left + activeBox.width / 2 - 44)}
-            y={Math.max(6, activeBox.top + activeBox.height + 6)}
-            width={88}
-            height={18}
-            rx={5}
-            fill="#0f172a"
-          />
-          <text
-            x={Math.max(50, activeBox.left + activeBox.width / 2)}
-            y={Math.max(18, activeBox.top + activeBox.height + 18)}
-            fill="#f8fafc"
-            fontSize={10}
-            fontWeight={600}
-            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-            textAnchor="middle"
-          >
-            {badgeText}
-          </text>
-        </g>
-      )}
+      {badgeText && activeBox && (() => {
+        const badgeWidth = Math.max(104, Math.round(badgeText.length * 6.3 + 18));
+        const badgeCenterX = Math.max(
+          badgeWidth / 2 + 6,
+          activeBox.left + activeBox.width / 2
+        );
+        const badgeX = badgeCenterX - badgeWidth / 2;
+        const badgeY =
+          activeBox.top + activeBox.height + 12;
+
+        return (
+          <g data-testid="smart-resize-dimensions-badge">
+            <rect
+              x={badgeX}
+              y={badgeY}
+              width={badgeWidth}
+              height={20}
+              rx={6}
+              fill="#0f172a"
+            />
+            <text
+              x={badgeCenterX}
+              y={badgeY + 13}
+              fill="#f8fafc"
+              fontSize={10}
+              fontWeight={600}
+              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              textAnchor="middle"
+            >
+              {badgeText}
+            </text>
+          </g>
+        );
+      })()}
     </svg>
   );
 }

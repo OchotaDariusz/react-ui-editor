@@ -44,6 +44,14 @@ import {
   generateSelectedNodeExportPreview,
   tokenizeMarkupLine,
 } from './nodeExportPreview';
+import {
+  adaptNewlyCreatedNodesToFramework,
+  buildCanvasFrameworkScopedCss,
+  convertCanvasTreeToFramework,
+  detectNodeGraphicFramework,
+  formatActiveFrameworkBadge,
+  summarizeCanvasFrameworks,
+} from './uiFrameworkEngine';
 
 const makeIdFactory = () => {
   let counter = 0;
@@ -3606,9 +3614,20 @@ test('Library visual thumbnail profiles cover every UI_LIBRARY_COMPONENTS bluepr
     const profile = getLibraryThumbnailProfile(item.previewKind);
     assert.ok(profile, `Missing thumbnail profile for ${item.id}`);
     assert.ok(profile.stageHeightClass.startsWith('h-'));
+    assert.ok(profile.gridStageHeightClass.startsWith('h-'));
     assert.ok(profile.canvasWidthClass.startsWith('w-['));
     assert.ok(profile.scaleClass.startsWith('[transform:scale('));
+    assert.ok(profile.gridScaleClass.startsWith('[transform:scale('));
     assert.ok(profile.zoomPercent >= 35 && profile.zoomPercent <= 75);
+
+    const widthMatch = profile.canvasWidthClass.match(/w-\[(\d+)px\]/);
+    const gridScaleMatch = profile.gridScaleClass.match(/scale\(([\d.]+)\)/);
+    assert.ok(widthMatch && gridScaleMatch, `Invalid width/gridScale for ${item.id}`);
+    const renderedGridWidth = Number(widthMatch[1]) * Number(gridScaleMatch[1]);
+    assert.ok(
+      renderedGridWidth <= 108,
+      `Grid thumbnail ${item.id} renders at ${renderedGridWidth}px, exceeding 108px safe tile width`
+    );
 
     for (const iconName of collectIcons(item.blueprint)) {
       assert.ok(
@@ -3946,4 +3965,718 @@ test('electronBridge validates URLs, sanitizes filenames, routes saves through E
   assert.ok(typeof pkgJson.scripts['electron:pack'] === 'string');
 });
 
+test('studioEnhancements supports inline canvas editing, style clipboard copy/paste, command palette search, and WCAG AA accessibility contrast audit & 1-click fixes', async () => {
+  const {
+    applyAccessibilityIssueFix,
+    applyStyleClipboardToNodes,
+    buildCommandPaletteItems,
+    canInlineEditNode,
+    commitInlineNodeContent,
+    computeWcagContrastRatio,
+    extractStyleClipboardPayload,
+    runAccessibilityAudit,
+  } = await import('./studioEnhancements.ts');
+  const { toggleNodeLockInTree } = await import('./alignAndLock.ts');
 
+  // 1. Inline canvas editing rules
+  assert.equal(canInlineEditNode(INITIAL_NODES, 'heading-1', false), true);
+  assert.equal(canInlineEditNode(INITIAL_NODES, 'btn-1', false), true);
+  assert.equal(canInlineEditNode(INITIAL_NODES, 'hero-1', false), false);
+  assert.equal(canInlineEditNode(INITIAL_NODES, 'heading-1', true), false);
+
+  const lockedTree = toggleNodeLockInTree(INITIAL_NODES, 'heading-1');
+  assert.equal(canInlineEditNode(lockedTree, 'heading-1', false), false);
+
+  const committed = commitInlineNodeContent(
+    INITIAL_NODES,
+    'heading-1',
+    'Nowy tytuł sekcji Hero'
+  );
+  assert.equal(committed.changed, true);
+  assert.equal(
+    committed.nodes['heading-1'].content,
+    'Nowy tytuł sekcji Hero'
+  );
+
+  // 2. Style Clipboard (Copy & Paste Style across single or multiple nodes)
+  const customStyledTree = {
+    ...INITIAL_NODES,
+    'btn-1': {
+      ...INITIAL_NODES['btn-1'],
+      props: {
+        ...INITIAL_NODES['btn-1'].props,
+        className: 'px-6 py-3 bg-indigo-600 text-white rounded-xl shadow-lg',
+      },
+      customStyleCss: 'letter-spacing: 0.04em;',
+      themeOverrides: { '--color-primary': '#4f46e5' },
+    },
+  };
+
+  const payload = extractStyleClipboardPayload(customStyledTree['btn-1'], 12345);
+  assert.ok(payload);
+  assert.equal(payload.sourceNodeId, 'btn-1');
+  assert.equal(payload.customStyleCss, 'letter-spacing: 0.04em;');
+
+  const pasted = applyStyleClipboardToNodes(
+    customStyledTree,
+    ['heading-1', 'text-1'],
+    payload
+  );
+  assert.equal(pasted.appliedCount, 2);
+  assert.equal(
+    pasted.nodes['heading-1'].props.className,
+    'px-6 py-3 bg-indigo-600 text-white rounded-xl shadow-lg'
+  );
+  assert.equal(
+    pasted.nodes['text-1'].customStyleCss,
+    'letter-spacing: 0.04em;'
+  );
+  assert.deepEqual(pasted.nodes['heading-1'].themeOverrides, {
+    '--color-primary': '#4f46e5',
+  });
+
+  // 3. Command Palette filtering & layer matching
+  const allCmds = buildCommandPaletteItems(INITIAL_NODES, '');
+  assert.ok(allCmds.some((c) => c.id === 'cmd:copy-style'));
+  assert.ok(allCmds.some((c) => c.id === 'cmd:auto-layout'));
+
+  const gridCmds = buildCommandPaletteItems(INITIAL_NODES, 'grid');
+  assert.ok(gridCmds.length > 0);
+  assert.equal(gridCmds[0].id, 'cmd:add-grid');
+
+  // 4. WCAG AA contrast ratio calculation & accessibility audit + 1-click fixes
+  const bwRatio = computeWcagContrastRatio('#000000', '#ffffff');
+  assert.equal(bwRatio, 21);
+
+  const lowContrastTree: typeof INITIAL_NODES = {
+    ...INITIAL_NODES,
+    'text-1': {
+      ...INITIAL_NODES['text-1'],
+      props: {
+        ...INITIAL_NODES['text-1'].props,
+        className: 'text-slate-300 bg-white',
+      },
+    },
+    'btn-1': {
+      ...INITIAL_NODES['btn-1'],
+      content: '',
+      htmlAttrs: {},
+    },
+  };
+
+  const audit = runAccessibilityAudit(lowContrastTree);
+  assert.ok(audit.issues.length >= 2);
+  const contrastIssue = audit.issues.find((i) => i.nodeId === 'text-1');
+  const labelIssue = audit.issues.find((i) => i.nodeId === 'btn-1');
+  assert.ok(contrastIssue);
+  assert.ok(labelIssue);
+
+  let fixedTree = applyAccessibilityIssueFix(lowContrastTree, contrastIssue);
+  fixedTree = applyAccessibilityIssueFix(fixedTree, labelIssue);
+  assert.ok(fixedTree['text-1'].props.className?.includes('text-slate-900'));
+  assert.ok(Boolean(fixedTree['btn-1'].htmlAttrs?.['aria-label']));
+});
+
+test('uiFrameworkEngine detects node frameworks, summarizes canvas consistency, converts canvas trees between Tailwind CSS, Bootstrap 4/5, and Material UI v9, and generates scoped live canvas CSS', () => {
+  // 1. Initial canvas is 100% Tailwind CSS
+  const initialSummary = summarizeCanvasFrameworks(INITIAL_NODES, 'tailwind');
+  assert.equal(initialSummary.isAlignedWithActive, true);
+  assert.equal(initialSummary.isMixed, false);
+  assert.equal(initialSummary.counts.tailwind, initialSummary.totalNodes);
+  assert.equal(initialSummary.counts.bootstrap, 0);
+  assert.equal(initialSummary.counts.material, 0);
+
+  // 2. Convert canvas tree to Bootstrap 5.2.3
+  const bs5Res = convertCanvasTreeToFramework(INITIAL_NODES, 'bootstrap', {
+    bootstrapVersion: '5.2.3',
+    tailwindVersion: 'v4',
+  });
+  assert.ok(bs5Res.convertedCount > 0);
+  assert.equal(bs5Res.nodes['btn-1'].sourceLibrary, 'bootstrap-5.2.3');
+  assert.ok((bs5Res.nodes['btn-1'].props.className || '').includes('btn btn-primary'));
+  assert.ok((bs5Res.nodes['badge-1'].props.className || '').includes('badge rounded-pill bg-primary'));
+  assert.ok((bs5Res.nodes['hero-1'].props.className || '').includes('card'));
+  assert.equal(detectNodeGraphicFramework(bs5Res.nodes['btn-1']), 'bootstrap');
+
+  const bsSummary = summarizeCanvasFrameworks(bs5Res.nodes, 'bootstrap');
+  assert.equal(bsSummary.isAlignedWithActive, true);
+  assert.equal(bsSummary.counts.bootstrap, bsSummary.totalNodes);
+  assert.equal(
+    bs5Res.themeVars.find((v) => v.name === '--color-primary')?.value,
+    '#0d6efd'
+  );
+
+  // 3. Convert canvas tree to Material UI v9
+  const muiRes = convertCanvasTreeToFramework(bs5Res.nodes, 'material', {
+    bootstrapVersion: '5.2.3',
+    tailwindVersion: 'v4',
+  });
+  assert.equal(muiRes.nodes['btn-1'].sourceLibrary, 'mui-v9');
+  assert.equal(muiRes.nodes['btn-1'].materialMeta?.componentTag, 'Button');
+  assert.equal(muiRes.nodes['btn-1'].materialMeta?.muiProps?.variant, 'contained');
+  assert.equal(muiRes.nodes['badge-1'].materialMeta?.componentTag, 'Chip');
+  assert.equal(muiRes.nodes['hero-1'].materialMeta?.componentTag, 'Card');
+  assert.equal(detectNodeGraphicFramework(muiRes.nodes['btn-1']), 'material');
+
+  const muiSummary = summarizeCanvasFrameworks(muiRes.nodes, 'material');
+  assert.equal(muiSummary.isAlignedWithActive, true);
+  assert.equal(muiSummary.counts.material, muiSummary.totalNodes);
+
+  // 4. Convert back to Tailwind CSS
+  const twRes = convertCanvasTreeToFramework(muiRes.nodes, 'tailwind', {
+    bootstrapVersion: '5.2.3',
+    tailwindVersion: 'v4',
+  });
+  assert.equal(twRes.nodes['btn-1'].sourceLibrary, 'tailwind');
+  assert.equal(twRes.nodes['btn-1'].materialMeta, undefined);
+  assert.ok((twRes.nodes['btn-1'].props.className || '').includes('bg-blue-600'));
+
+  // 5. Newly created nodes automatically adapt to active framework
+  const addedInTw = addNodeToTree(bs5Res.nodes, 'hero-1', 'Button');
+  const adaptedToBs = adaptNewlyCreatedNodesToFramework(
+    bs5Res.nodes,
+    addedInTw.nodes,
+    'bootstrap',
+    { bootstrapVersion: '5.2.3', tailwindVersion: 'v4' }
+  );
+  assert.ok(addedInTw.createdId);
+  assert.equal(
+    adaptedToBs[addedInTw.createdId!].sourceLibrary,
+    'bootstrap-5.2.3'
+  );
+  assert.ok(
+    (adaptedToBs[addedInTw.createdId!].props.className || '').includes(
+      'btn btn-primary'
+    )
+  );
+
+  // 6. Scoped live canvas CSS & badge formatting
+  const scopedCss = buildCanvasFrameworkScopedCss('5.2.3', bs5Res.themeVars);
+  assert.ok(scopedCss.includes('[data-canvas-artboard="true"] .btn-primary'));
+  assert.ok(scopedCss.includes('--bs-primary: #0d6efd'));
+  assert.equal(
+    formatActiveFrameworkBadge('bootstrap', {
+      tailwindVersion: 'v4',
+      bootstrapVersion: '5.2.3',
+    }),
+    'Bootstrap 5.2'
+  );
+});
+
+test('autoSave controller tracks change detection for toast notifications and formats save timestamps', async () => {
+  const {
+    AUTO_SAVE_TOAST_DURATION_MS,
+    createAutoSaveController,
+    formatAutoSaveTime,
+    shouldNotifyAutoSave,
+  } = await import('./autoSave.ts');
+
+  assert.equal(AUTO_SAVE_TOAST_DURATION_MS, 2800);
+  assert.equal(shouldNotifyAutoSave('{"a":1}', '{"a":1}'), false);
+  assert.equal(shouldNotifyAutoSave('{"a":2}', '{"a":1}'), true);
+  assert.equal(shouldNotifyAutoSave('{"a":1}', null), true);
+
+  const sampleTimestamp = new Date(2026, 11, 5, 9, 4, 7).getTime();
+  assert.equal(formatAutoSaveTime(sampleTimestamp), '09:04:07');
+
+  const memStore = new Map<string, string>();
+  const mockStorage = {
+    getItem: (key: string) => memStore.get(key) ?? null,
+    setItem: (key: string, val: string) => {
+      memStore.set(key, val);
+    },
+  };
+
+  let currentNodes = INITIAL_NODES;
+  const savedEvents: Array<{ changed: boolean; savedAt: number }> = [];
+  let intervalCb: (() => void) | null = null;
+
+  const controller = createAutoSaveController({
+    getNodes: () => currentNodes,
+    storage: mockStorage,
+    storageKey: 'autosave_toast_test',
+    initialSerialized: JSON.stringify(INITIAL_NODES),
+    nowFn: () => sampleTimestamp,
+    setIntervalFn: (fn) => {
+      intervalCb = fn;
+      return 7;
+    },
+    clearIntervalFn: () => {},
+    onSaved: (_serialized, meta) => {
+      savedEvents.push(meta);
+    },
+  });
+
+  controller.start();
+  assert.ok(intervalCb);
+
+  // Unchanged initial state -> persists silently, changed=false (no unsolicited toast)
+  (intervalCb as () => void)();
+  assert.equal(savedEvents.length, 1);
+  assert.equal(savedEvents[0].changed, false);
+
+  // Modify node tree -> next autosave emits changed=true for toast trigger
+  currentNodes = {
+    ...INITIAL_NODES,
+    root: { ...INITIAL_NODES.root, name: 'Modified Canvas' },
+  };
+  (intervalCb as () => void)();
+  assert.equal(savedEvents.length, 2);
+  assert.equal(savedEvents[1].changed, true);
+  assert.equal(savedEvents[1].savedAt, sampleTimestamp);
+
+  // Subsequent idle tick -> changed=false (no spam toast)
+  (intervalCb as () => void)();
+  assert.equal(savedEvents.length, 3);
+  assert.equal(savedEvents[2].changed, false);
+
+  controller.stop();
+});
+
+test('Component Library provides curated Tailwind blocks with sections category and drag-and-drop blueprint insertion', async () => {
+  const { DND_LIBRARY_COMPONENT_TYPE } = await import('../types/editor.ts');
+  const {
+    UI_LIBRARY_CATEGORIES,
+    UI_LIBRARY_COMPONENTS,
+    filterLibraryComponents,
+  } = await import('./uiLibrary.ts');
+  const { insertBlueprintAtTarget } = await import('./editorLogic.ts');
+
+  assert.equal(DND_LIBRARY_COMPONENT_TYPE, 'LIBRARY_COMPONENT');
+  assert.ok(UI_LIBRARY_COMPONENTS.length >= 14);
+  assert.ok(UI_LIBRARY_CATEGORIES.some((cat) => cat.id === 'sections'));
+
+  const sections = filterLibraryComponents(UI_LIBRARY_COMPONENTS, 'sections', '');
+  assert.ok(sections.some((item) => item.id === 'lib-hero-banner'));
+  assert.ok(sections.some((item) => item.id === 'lib-cta-strip'));
+
+  const pricing = filterLibraryComponents(UI_LIBRARY_COMPONENTS, 'all', 'pricing');
+  assert.ok(pricing.some((item) => item.id === 'lib-pricing-card'));
+
+  const footer = UI_LIBRARY_COMPONENTS.find((item) => item.id === 'lib-footer');
+  assert.ok(footer);
+
+  // Drop before/after/inside target nodes cleanly via insertBlueprintAtTarget
+  let seq = 1;
+  const heroItem = UI_LIBRARY_COMPONENTS.find(
+    (item) => item.id === 'lib-hero-banner'
+  )!;
+  const droppedInsideRoot = insertBlueprintAtTarget(
+    INITIAL_NODES,
+    heroItem.blueprint,
+    'root',
+    'inside',
+    () => `dnd_lib_${seq++}`
+  );
+  assert.ok(droppedInsideRoot.createdId);
+  assert.equal(
+    droppedInsideRoot.nodes[droppedInsideRoot.createdId!].parentId,
+    'root'
+  );
+  assert.equal(
+    droppedInsideRoot.nodes[droppedInsideRoot.createdId!].htmlAttrs?.role,
+    'region'
+  );
+
+  const droppedBeforeBtn = insertBlueprintAtTarget(
+    droppedInsideRoot.nodes,
+    footer!.blueprint,
+    'btn-1',
+    'before',
+    () => `dnd_lib_${seq++}`
+  );
+  assert.ok(droppedBeforeBtn.createdId);
+  const heroChildren = droppedBeforeBtn.nodes['hero-1'].children;
+  assert.ok(
+    heroChildren.indexOf(droppedBeforeBtn.createdId!) <
+      heroChildren.indexOf('btn-1')
+  );
+});
+
+test('Edge resize handles compute all 8 directions, clear conflicting max/min constraints, and sync Tailwind size tokens', async () => {
+  const {
+    applyNamedTailwindSizeToken,
+    applySizeClassesToClassName,
+    buildArbitrarySizeCssRules,
+    computeProposedResizeRect,
+    computeResizeSmartGuides,
+    extractTailwindSizeTokens,
+    formatResizeBadgeText,
+  } = await import('./smartGuides.ts');
+
+  const initialBox = { left: 120, top: 100, width: 200, height: 100 };
+
+  // West edge dragged left by 40px widens to 240px and shifts left edge to 80px
+  const westExpanded = computeProposedResizeRect(initialBox, 'w', -40, 15);
+  assert.equal(westExpanded.width, 240);
+  assert.equal(westExpanded.left, 80);
+  assert.equal(westExpanded.height, 100);
+
+  // North edge dragged up by 30px heightens to 130px and shifts top edge to 70px
+  const northExpanded = computeProposedResizeRect(initialBox, 'n', 20, -30);
+  assert.equal(northExpanded.height, 130);
+  assert.equal(northExpanded.top, 70);
+  assert.equal(northExpanded.width, 200);
+
+  // North-West corner clamped cleanly to min width/height without crossing opposite anchor
+  const nwClamped = computeProposedResizeRect(initialBox, 'nw', 500, 500);
+  assert.equal(nwClamped.width, 24);
+  assert.equal(nwClamped.height, 20);
+  assert.equal(nwClamped.left + nwClamped.width, initialBox.left + initialBox.width);
+  assert.equal(nwClamped.top + nwClamped.height, initialBox.top + initialBox.height);
+
+  // West/North smart guide snapping aligns to parent/sibling left & top edges
+  const parentRect = { left: 0, top: 0, width: 600, height: 400 };
+  const siblingRects = [{ id: 'sib', left: 76, top: 68, width: 140, height: 60 }];
+  const snapNW = computeResizeSmartGuides(
+    { left: 80, top: 72, width: 240, height: 128 },
+    'nw',
+    parentRect,
+    siblingRects,
+    6
+  );
+  assert.equal(snapNW.snappedX, true);
+  assert.equal(snapNW.snappedY, true);
+  assert.equal(snapNW.snappedRect.left, 76);
+  assert.equal(snapNW.snappedRect.top, 68);
+  assert.equal(snapNW.snappedRect.width, 244);
+  assert.equal(snapNW.snappedRect.height, 132);
+
+  // Replacing size classes strips max-w-*/min-h-* constraints that block visual resize
+  const cardResized = applySizeClassesToClassName(
+    'p-6 bg-white max-w-sm w-full min-h-[120px] rounded-xl',
+    480,
+    90
+  );
+  assert.equal(cardResized, 'p-6 bg-white rounded-xl w-[480px] h-[90px]');
+
+  // Shift-snapping uses standard Tailwind scale classes and buildArbitrarySizeCssRules emits runtime CSS
+  const scaleSnapped = applySizeClassesToClassName(
+    'p-4 bg-slate-50 w-full',
+    318,
+    129,
+    { useTailwindScale: true }
+  );
+  assert.equal(scaleSnapped, 'p-4 bg-slate-50 w-80 h-32');
+  const scaleCss = buildArbitrarySizeCssRules({
+    box: { props: { className: scaleSnapped } },
+  });
+  assert.ok(scaleCss.includes('.w-80 { width: 320px !important; }'));
+  assert.ok(scaleCss.includes('.h-32 { height: 128px !important; }'));
+
+  // Token extraction, Inspector named-token update, and live badge formatting
+  assert.deepEqual(extractTailwindSizeTokens('p-4 w-[320px] h-32'), {
+    widthToken: 'w-[320px]',
+    heightToken: 'h-32',
+  });
+  assert.equal(
+    applyNamedTailwindSizeToken('p-4 max-w-md w-[320px] h-32', 'w', 'w-full'),
+    'p-4 h-32 w-full'
+  );
+  assert.equal(
+    formatResizeBadgeText(320, 128, 'p-4 w-[320px] h-32'),
+    '320 × 128 · w-[320px] h-32'
+  );
+});
+
+test('figmaBridge exports Figma Document JSON with Auto Layout & tokens and imports Figma JSON + SVG back into editable blueprints', async () => {
+  const {
+    exportCanvasToFigmaDocument,
+    parseFigmaInputToBlueprint,
+    SAMPLE_FIGMA_JSON,
+  } = await import('./figmaBridge.ts');
+  const { DEFAULT_THEME_VARS } = await import('../constants/editorDefaults.ts');
+
+  const figmaDoc = exportCanvasToFigmaDocument(
+    INITIAL_NODES,
+    DEFAULT_THEME_VARS,
+    { title: 'Landing Demo', description: 'Hero page', canonicalUrl: '' }
+  );
+
+  assert.equal(figmaDoc.document.type, 'DOCUMENT');
+  assert.equal(figmaDoc.name, 'Landing Demo');
+  assert.ok(figmaDoc.designTokens.length >= DEFAULT_THEME_VARS.length);
+
+  const canvasNode = figmaDoc.document.children?.[0];
+  assert.equal(canvasNode?.type, 'CANVAS');
+  const rootFrame = canvasNode?.children?.[0];
+  assert.equal(rootFrame?.type, 'FRAME');
+  assert.ok((rootFrame?.children || []).length >= 1);
+
+  // Round-trip import of exported .figma.json
+  const roundTrip = parseFigmaInputToBlueprint(JSON.stringify(figmaDoc));
+  assert.equal(roundTrip.sourceKind, 'figma-json');
+  assert.equal(roundTrip.pageTitle, 'Landing Demo');
+  assert.ok(roundTrip.nodeCount >= 4);
+  assert.ok(roundTrip.extractedTokens.length >= DEFAULT_THEME_VARS.length);
+
+  // Sample Figma JSON import recognizes Badge, Heading, Text, and Button
+  const sampleImport = parseFigmaInputToBlueprint(SAMPLE_FIGMA_JSON);
+  assert.equal(sampleImport.sourceKind, 'figma-json');
+  assert.ok(sampleImport.blueprint.props.className?.includes('items-start'));
+  const sampleChildren = sampleImport.blueprint.children || [];
+  assert.ok(sampleChildren.some((c) => c.type === 'Badge'));
+  assert.ok(sampleChildren.some((c) => c.type === 'Heading'));
+  assert.ok(sampleChildren.some((c) => c.type === 'Text'));
+  assert.ok(sampleChildren.some((c) => c.type === 'Button'));
+
+  // Figma REST API /v1/files/:key/nodes format
+  const restNodesImport = parseFigmaInputToBlueprint(
+    JSON.stringify({
+      nodes: {
+        '2:4': {
+          document: {
+            id: '2:4',
+            name: 'Pricing Card Frame',
+            type: 'FRAME',
+            layoutMode: 'VERTICAL',
+            itemSpacing: 16,
+            paddingTop: 24,
+            paddingRight: 24,
+            paddingBottom: 24,
+            paddingLeft: 24,
+            cornerRadius: 16,
+            children: [
+              {
+                id: '2:5',
+                name: 'Plan Heading',
+                type: 'TEXT',
+                characters: 'Plan Pro',
+                style: { fontFamily: 'Inter', fontWeight: 700, fontSize: 24 },
+              },
+              {
+                id: '2:6',
+                name: 'Primary Button',
+                type: 'FRAME',
+                cornerRadius: 8,
+                fills: [{ type: 'SOLID', color: { r: 0.145, g: 0.388, b: 0.922, a: 1 } }],
+                children: [
+                  { id: '2:7', name: 'Label', type: 'TEXT', characters: 'Wybierz plan' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    })
+  );
+  assert.equal(restNodesImport.blueprint.type, 'Container');
+  assert.ok(restNodesImport.blueprint.props.className?.includes('rounded-2xl'));
+  assert.ok(restNodesImport.blueprint.children?.some((c) => c.type === 'Heading'));
+  assert.ok(restNodesImport.blueprint.children?.some((c) => c.type === 'Button'));
+
+  // Copy-as-SVG import from Figma
+  const svgImport = parseFigmaInputToBlueprint(`<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400">
+    <title>Figma Card</title>
+    <text x="32" y="60" font-size="28" font-weight="700" fill="#0f172a">Nagłówek SVG</text>
+    <rect x="32" y="100" width="160" height="44" rx="8" fill="#2563eb" />
+    <text x="112" y="126" font-size="14" font-weight="600" text-anchor="middle" fill="#ffffff">Kliknij</text>
+  </svg>`);
+  assert.equal(svgImport.sourceKind, 'figma-svg');
+  assert.equal(svgImport.pageTitle, 'Figma Card');
+  assert.ok(svgImport.blueprint.children?.some((c) => c.type === 'Heading' && c.content === 'Nagłówek SVG'));
+  assert.ok(svgImport.blueprint.children?.some((c) => c.type === 'Button' && c.content === 'Kliknij'));
+
+  // Rejects invalid input with readable Polish message
+  assert.throws(() => parseFigmaInputToBlueprint('not valid json or svg'), /Nieprawidłowy format/);
+});
+
+test('pageTemplates exposes full-page & section presets, saves current page as template, and supports replace vs append modes', async () => {
+  const { PAGE_TEMPLATES } = await import('../constants/editorDefaults.ts');
+  const {
+    applyPageTemplateToTree,
+    createCustomPageTemplateFromCanvas,
+  } = await import('./pageTemplates.ts');
+
+  const fullPages = PAGE_TEMPLATES.filter((t) => t.kind === 'page');
+  const sections = PAGE_TEMPLATES.filter((t) => t.kind === 'section');
+  assert.ok(fullPages.length >= 4);
+  assert.ok(sections.length >= 4);
+
+  const saasPage = fullPages.find((t) => t.id === 'saas-landing-page')!;
+  assert.ok(saasPage);
+
+  // Replace mode clears old children and optionally flattens page sections under root
+  let seq = 1;
+  const replaced = applyPageTemplateToTree(
+    INITIAL_NODES,
+    'btn-1',
+    saasPage.root,
+    'replace',
+    { flattenChildrenOnReplace: true },
+    () => `tpl_node_${seq++}`
+  );
+  assert.ok(replaced.createdId);
+  assert.equal(replaced.nodes['hero-1'], undefined);
+  assert.equal(
+    replaced.nodes.root.children.length,
+    saasPage.root.children!.length
+  );
+
+  // Append mode preserves existing nodes and adds section at end
+  const cta = sections.find((t) => t.id === 'cta-banner')!;
+  const appended = applyPageTemplateToTree(
+    replaced.nodes,
+    'root',
+    cta.root,
+    'append',
+    undefined,
+    () => `tpl_node_${seq++}`
+  );
+  assert.equal(
+    appended.nodes.root.children.length,
+    saasPage.root.children!.length + 1
+  );
+
+  // Serialize current multi-section canvas into reusable custom page template
+  const savedTemplate = createCustomPageTemplateFromCanvas(
+    appended.nodes,
+    'Mój SaaS v2',
+    'Zmodyfikowany układ główny'
+  );
+  assert.ok(savedTemplate);
+  assert.equal(savedTemplate!.name, 'Mój SaaS v2');
+  assert.equal(savedTemplate!.kind, 'page');
+  assert.ok(savedTemplate!.nodeCount >= 10);
+});
+
+test('escaping helpers and generateReactJSX safely escape JSX text braces and HTML/XML characters', async () => {
+  const {
+    escapeHtmlAttr,
+    escapeHtmlText,
+    escapeJsxText,
+    escapeXml,
+  } = await import('./escaping.ts');
+  const { generateReactJSX } = await import('./editorLogic.ts');
+
+  assert.equal(
+    escapeHtmlAttr('a & "b" <c>'),
+    'a &amp; &quot;b&quot; &lt;c&gt;'
+  );
+  assert.equal(escapeHtmlText('<script> & "ok"'), '&lt;script&gt; &amp; "ok"');
+  assert.equal(escapeXml("it's <ok>"), 'it&apos;s &lt;ok&gt;');
+  assert.equal(
+    escapeJsxText('Cena: {99} < 100 & > 50'),
+    'Cena: &#123;99&#125; &lt; 100 &amp; &gt; 50'
+  );
+
+  const trickyTree = {
+    ...INITIAL_NODES,
+    'text-1': {
+      ...INITIAL_NODES['text-1'],
+      content: 'Użyj {zmiennej} & sprawdź <tag>',
+    },
+    'btn-1': {
+      ...INITIAL_NODES['btn-1'],
+      props: {
+        ...INITIAL_NODES['btn-1'].props,
+        className: 'px-4 "quoted"',
+      },
+    },
+  };
+
+  const jsx = generateReactJSX(trickyTree);
+  assert.ok(jsx.includes('Użyj &#123;zmiennej&#125; &amp; sprawdź &lt;tag&gt;'));
+  assert.ok(jsx.includes('className="px-4 &quot;quoted&quot;"'));
+});
+
+test('normalizeDomRectToUnscaled unscales zoomed coordinates and generateStaticSvgExport skips hidden nodes', async () => {
+  const {
+    generateStaticSvgExport,
+    normalizeDomRectToUnscaled,
+  } = await import('./exportFormats.ts');
+  const { DEFAULT_THEME_VARS } = await import('../constants/editorDefaults.ts');
+
+  const unscaled = normalizeDomRectToUnscaled(
+    { left: 250, top: 175, width: 300, height: 150 },
+    { left: 100, top: 50, width: 1500, height: 900 },
+    1.5
+  );
+  assert.deepEqual(unscaled, { x: 100, y: 83.33333333333333, width: 200, height: 100 });
+
+  // Invalid scale falls back safely to 1 instead of dividing by zero/NaN
+  assert.deepEqual(
+    normalizeDomRectToUnscaled(
+      { left: 60, top: 40, width: 120, height: 48 },
+      { left: 10, top: 10, width: 500, height: 400 },
+      0
+    ),
+    { x: 50, y: 30, width: 120, height: 48 }
+  );
+
+  const treeWithHidden = {
+    ...INITIAL_NODES,
+    'text-1': {
+      ...INITIAL_NODES['text-1'],
+      hidden: true,
+      content: 'Ukryty akapit nie powinien trafić do SVG',
+    },
+  };
+  const svg = generateStaticSvgExport(treeWithHidden, DEFAULT_THEME_VARS);
+  assert.ok(!svg.includes('Ukryty akapit nie powinien trafić do SVG'));
+  assert.ok(svg.includes('Zbuduj interfejs React wizualnie'));
+});
+
+test('validateExternalWebpageUrl blocks internal/private/loopback targets and allows public HTTP(S) URLs', async () => {
+  const {
+    isBlockedInternalHostname,
+    validateExternalWebpageUrl,
+  } = await import('./urlSecurity.ts');
+
+  const blockedInputs = [
+    'http://localhost:3000',
+    'http://sub.localhost/test',
+    'http://127.0.0.1:8080',
+    'http://10.0.0.1/admin',
+    'http://172.16.5.4',
+    'http://192.168.1.1',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://metadata.google.internal/computeMetadata/v1/',
+    'http://[::1]:3000',
+    'http://[::ffff:127.0.0.1]/',
+    'http://0.0.0.0',
+    'http://2130706433',
+    'http://service.internal/health',
+  ];
+
+  for (const input of blockedInputs) {
+    const res = validateExternalWebpageUrl(input);
+    assert.equal(res.ok, false, `Expected ${input} to be blocked`);
+    if (!res.ok) {
+      assert.equal(res.status, 403);
+    }
+  }
+
+  assert.equal(validateExternalWebpageUrl('file:///etc/passwd').ok, false);
+  assert.equal(validateExternalWebpageUrl('   ').ok, false);
+  assert.equal(isBlockedInternalHostname('example.com'), false);
+
+  const valid = validateExternalWebpageUrl('https://example.com/pricing');
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.url.hostname, 'example.com');
+  }
+
+  const normalizedBare = validateExternalWebpageUrl('example.org/docs');
+  assert.equal(normalizedBare.ok, true);
+  if (normalizedBare.ok) {
+    assert.equal(normalizedBare.url.href, 'https://example.org/docs');
+  }
+});
+
+test('reconcileSelectionWithTree drops deleted IDs and falls back to root after Undo/deletion', async () => {
+  const {
+    deleteNodeFromTree,
+    reconcileSelectionWithTree,
+  } = await import('./editorLogic.ts');
+
+  const afterDelete = deleteNodeFromTree(INITIAL_NODES, 'hero-1').nodes;
+  assert.deepEqual(reconcileSelectionWithTree(afterDelete, ['btn-1']), ['root']);
+  assert.deepEqual(reconcileSelectionWithTree(INITIAL_NODES, ['btn-1', 'missing-99']), [
+    'btn-1',
+  ]);
+  assert.deepEqual(reconcileSelectionWithTree(INITIAL_NODES, ['root', 'heading-1']), [
+    'heading-1',
+  ]);
+  assert.deepEqual(reconcileSelectionWithTree(INITIAL_NODES, []), ['root']);
+});

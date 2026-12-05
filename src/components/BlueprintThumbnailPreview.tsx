@@ -7,6 +7,7 @@ interface BlueprintThumbnailPreviewProps {
   itemId: string;
   blueprint: NodeBlueprint;
   previewKind: UiLibraryPreviewKind;
+  compactGrid?: boolean;
 }
 
 /**
@@ -93,18 +94,23 @@ export function BlueprintThumbnailPreview({
   itemId,
   blueprint,
   previewKind,
+  compactGrid = false,
 }: BlueprintThumbnailPreviewProps) {
   const profile = getLibraryThumbnailProfile(previewKind);
+  const stageHeightClass = compactGrid
+    ? profile.gridStageHeightClass
+    : profile.stageHeightClass;
+  const scaleClass = compactGrid ? profile.gridScaleClass : profile.scaleClass;
 
   return (
     <div
       data-testid={`library-thumbnail-${itemId}`}
       aria-hidden="true"
-      className={`relative w-full ${profile.stageHeightClass} overflow-hidden rounded-lg border border-slate-200/90 dark:border-slate-700/80 ${profile.surfaceClass} pointer-events-none select-none`}
+      className={`relative w-full ${stageHeightClass} overflow-hidden rounded-lg border border-slate-200/90 dark:border-slate-700/80 ${profile.surfaceClass} pointer-events-none select-none`}
     >
       <div className="absolute inset-0 flex items-center justify-center p-2">
         <div
-          className={`shrink-0 ${profile.canvasWidthClass} ${profile.scaleClass} origin-center text-left`}
+          className={`shrink-0 ${profile.canvasWidthClass} ${scaleClass} origin-center text-left`}
         >
           <BlueprintPreviewNode node={blueprint} nodeKey={itemId} />
         </div>

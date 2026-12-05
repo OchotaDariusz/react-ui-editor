@@ -4,14 +4,22 @@ import type {
   SeoMetadata,
   ThemeVariable,
 } from '../types/editor';
-import { buildThemeCssRules, isContainerNodeType } from './editorLogic';
+import {
+  buildThemeCssRules,
+  isContainerNodeType,
+  isNodeHiddenInTree,
+} from './editorLogic';
 import { buildElementCustomStyleCssRules } from './cssEditor';
 import { getBootstrapAssets } from './bootstrapSupport';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { buildUsedAnimationKeyframesCss } from './elementMetadata';
 import { saveFileWithNativeFallback } from './electronBridge';
+import {
+  escapeHtmlAttr as escapeXmlAttr,
+  escapeHtmlText as escapeXmlText,
+} from './escaping';
 
-export type CodePreviewFormat = 'react' | 'html' | 'svg';
+export type CodePreviewFormat = 'react' | 'html' | 'svg' | 'figma';
 
 export interface SvgBoxElement {
   id: string;
@@ -32,16 +40,6 @@ export interface SvgBoxElement {
   imageHref?: string;
   iconInnerSvg?: string;
 }
-
-const escapeXmlAttr = (value: string): string =>
-  value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-
-const escapeXmlText = (value: string): string =>
-  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export const buildExportFileName = (
   seoTitle?: string,
@@ -418,7 +416,7 @@ export const generateStaticSvgExport = (
 
   const visit = (id: string, depth: number) => {
     const node = nodes[id];
-    if (!node) return;
+    if (!node || (id !== 'root' && isNodeHiddenInTree(nodes, id))) return;
 
     const insetX = Math.min(depth * 24, 96);
     const width = Math.max(canvasWidth - insetX * 2 - 48, 160);
@@ -612,13 +610,40 @@ export const generateStaticSvgExport = (
   return buildSvgDocumentFromElements(canvasWidth, totalHeight, elements, seo?.title);
 };
 
+export const normalizeDomRectToUnscaled = (
+  rect: { left: number; top: number; width: number; height: number },
+  rootRect: { left: number; top: number; width: number; height: number },
+  scale: number
+) => {
+  const safeScale = scale > 0 && Number.isFinite(scale) ? scale : 1;
+  return {
+    x: (rect.left - rootRect.left) / safeScale,
+    y: (rect.top - rootRect.top) / safeScale,
+    width: rect.width / safeScale,
+    height: rect.height / safeScale,
+  };
+};
+
 export const collectSvgElementsFromDom = (
   rootElement: HTMLElement,
   nodes: NodesMap
 ): { width: number; height: number; elements: SvgBoxElement[] } => {
   const rootRect = rootElement.getBoundingClientRect();
-  const width = Math.max(rootRect.width, rootElement.clientWidth, 320);
-  const height = Math.max(rootRect.height, rootElement.clientHeight, 200);
+  const rawScale =
+    rootElement.offsetWidth > 0 && rootRect.width > 0
+      ? rootRect.width / rootElement.offsetWidth
+      : 1;
+  const scale = rawScale > 0 && Number.isFinite(rawScale) ? rawScale : 1;
+  const width = Math.max(
+    rootRect.width / scale,
+    rootElement.clientWidth,
+    320
+  );
+  const height = Math.max(
+    rootRect.height / scale,
+    rootElement.clientHeight,
+    200
+  );
   const nodeEls = Array.from(
     rootElement.querySelectorAll<HTMLElement>('[data-node-id]')
   );
@@ -627,13 +652,13 @@ export const collectSvgElementsFromDom = (
 
   for (const domEl of nodeEls) {
     const id = domEl.dataset.nodeId;
-    if (!id || !nodes[id]) continue;
+    if (!id || !nodes[id] || (id !== 'root' && isNodeHiddenInTree(nodes, id))) {
+      continue;
+    }
     const node = nodes[id];
     const rect = domEl.getBoundingClientRect();
     const style = window.getComputedStyle(domEl);
-
-    const relX = rect.left - rootRect.left;
-    const relY = rect.top - rootRect.top;
+    const normalized = normalizeDomRectToUnscaled(rect, rootRect, scale);
 
     let text: string | undefined;
     let imageHref: string | undefined;
@@ -666,10 +691,10 @@ export const collectSvgElementsFromDom = (
     elements.push({
       id,
       type: node.type,
-      x: relX,
-      y: relY,
-      width: rect.width,
-      height: rect.height,
+      x: normalized.x,
+      y: normalized.y,
+      width: normalized.width,
+      height: normalized.height,
       fill: style.backgroundColor || 'transparent',
       stroke: style.borderColor || 'transparent',
       strokeWidth: parseFloat(style.borderTopWidth || '0') || 0,

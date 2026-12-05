@@ -8,6 +8,7 @@ import {
   CreditCard,
   Eye,
   EyeOff,
+  Figma,
   FolderOpen,
   GripVertical,
   Group,
@@ -23,7 +24,9 @@ import {
   MousePointer2,
   PanelLeftClose,
   Plus,
+  Replace,
   RotateCcw,
+  Save,
   Search,
   Sparkles,
   Square,
@@ -38,6 +41,10 @@ import {
   PAGE_TEMPLATES,
   type TemplateBlueprintNode,
 } from '../constants/editorDefaults';
+import type {
+  CustomPageTemplateRecord,
+  TemplateInsertMode,
+} from '../utils/pageTemplates';
 import { ICON_LIBRARY, type IconLibraryEntry } from '../constants/lucideIcons';
 import {
   DND_NEW_CARD_PRESET_TYPE,
@@ -69,7 +76,15 @@ interface LeftSidebarProps {
   onAddNode: (type: NodeType) => void;
   onAddIconNode: (iconName: string) => void;
   onAddCardPreset: () => void;
-  onInsertPageTemplate: (blueprint: TemplateBlueprintNode) => void;
+  onInsertPageTemplate: (
+    blueprint: TemplateBlueprintNode,
+    mode: TemplateInsertMode,
+    options?: { flattenChildrenOnReplace?: boolean }
+  ) => void;
+  customPageTemplates: CustomPageTemplateRecord[];
+  onSaveCurrentPageTemplate: (name: string, description: string) => void;
+  onDeleteCustomPageTemplate: (id: string) => void;
+  onOpenFigmaImport: () => void;
   onInsertLibraryComponent: (item: UiLibraryComponent) => void;
   savedComponents: SavedComponentEntry[];
   onSaveSelectedComponent: (customName?: string) => void;
@@ -173,6 +188,10 @@ const PRESET_SECTIONS = [
 ] as const;
 
 const TEMPLATE_ICONS: Record<string, typeof LayoutTemplate> = {
+  'saas-landing-page': LayoutTemplate,
+  'portfolio-agency-page': ImageIcon,
+  'auth-login-page': Lock,
+  'dashboard-overview-page': LayoutGrid,
   'hero-section': LayoutTemplate,
   'pricing-table': CreditCard,
   'features-grid': LayoutGrid,
@@ -395,6 +414,10 @@ export function LeftSidebar({
   onAddIconNode,
   onAddCardPreset,
   onInsertPageTemplate,
+  customPageTemplates,
+  onSaveCurrentPageTemplate,
+  onDeleteCustomPageTemplate,
+  onOpenFigmaImport,
   onInsertLibraryComponent,
   savedComponents,
   onSaveSelectedComponent,
@@ -434,6 +457,13 @@ export function LeftSidebar({
   const [iconQuery, setIconQuery] = useState('');
   const [savedQuery, setSavedQuery] = useState('');
   const [savedNameDraft, setSavedNameDraft] = useState('');
+  const [templateFilter, setTemplateFilter] = useState<
+    'all' | 'page' | 'section' | 'custom'
+  >('all');
+  const [templateQuery, setTemplateQuery] = useState('');
+  const [templateInsertMode, setTemplateInsertMode] =
+    useState<TemplateInsertMode>('replace');
+  const [customTplName, setCustomTplName] = useState('');
   const [historyFilter, setHistoryFilter] = useState<
     'all' | ComponentHistoryEventType
   >('all');
@@ -611,125 +641,73 @@ export function LeftSidebar({
         aria-label="Panel zasobów"
         className="grid grid-cols-4 p-1.5 gap-1 border-b border-slate-100 bg-slate-50/70 shrink-0"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={leftTab === 'components'}
-          onClick={() => onChangeTab('components')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            leftTab === 'components'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <Plus className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Elementy
-        </button>
-        <button
-          type="button"
-          role="tab"
-          data-testid="left-tab-library"
-          title="UI Component Library"
-          aria-selected={leftTab === 'library'}
-          onClick={() => onChangeTab('library')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            leftTab === 'library'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <BookOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Library
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={leftTab === 'templates'}
-          onClick={() => onChangeTab('templates')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            leftTab === 'templates'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <LayoutTemplate className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Templates
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={leftTab === 'icons'}
-          onClick={() => onChangeTab('icons')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            leftTab === 'icons'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Icons
-        </button>
-        <button
-          type="button"
-          role="tab"
-          title="Saved Components"
-          aria-label="Saved Components"
-          aria-selected={leftTab === 'saved'}
-          onClick={() => onChangeTab('saved')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            leftTab === 'saved'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <Bookmark className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Saved
-        </button>
-        <button
-          type="button"
-          role="tab"
-          title="Assets"
-          aria-label="Assets"
-          aria-selected={leftTab === 'assets'}
-          onClick={() => onChangeTab('assets')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            leftTab === 'assets'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <FolderOpen className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Assets
-        </button>
-        <button
-          type="button"
-          role="tab"
-          title="Component History"
-          aria-selected={leftTab === 'history'}
-          onClick={() => onChangeTab('history')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            leftTab === 'history'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <History className="w-3 h-3 shrink-0" aria-hidden="true" />
-          History
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={leftTab === 'layers'}
-          onClick={() => onChangeTab('layers')}
-          className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-            leftTab === 'layers'
-              ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
-              : 'text-slate-600 hover:text-slate-900 border border-transparent'
-          }`}
-        >
-          <Layers className="w-3 h-3 shrink-0" aria-hidden="true" />
-          Warstwy
-        </button>
+        {(
+          [
+            { id: 'components', label: 'Elementy', icon: Plus },
+            {
+              id: 'library',
+              label: 'Library',
+              icon: BookOpen,
+              testId: 'left-tab-library',
+              title: 'Component Library — galeria bloków Tailwind',
+              ariaLabel: 'Component Library',
+            },
+            {
+              id: 'templates',
+              label: 'Templates',
+              icon: LayoutTemplate,
+              testId: 'left-tab-templates',
+            },
+            { id: 'icons', label: 'Icons', icon: Sparkles },
+            {
+              id: 'saved',
+              label: 'Saved',
+              icon: Bookmark,
+              title: 'Saved Components',
+              ariaLabel: 'Saved Components',
+            },
+            {
+              id: 'assets',
+              label: 'Assets',
+              icon: FolderOpen,
+              title: 'Assets',
+              ariaLabel: 'Assets',
+            },
+            {
+              id: 'history',
+              label: 'History',
+              icon: History,
+              title: 'Component History',
+            },
+            { id: 'layers', label: 'Warstwy', icon: Layers },
+          ] as Array<{
+            id: LeftTab;
+            label: string;
+            icon: typeof Plus;
+            testId?: string;
+            title?: string;
+            ariaLabel?: string;
+          }>
+        ).map(({ id, label, icon: TabIcon, testId, title, ariaLabel }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            data-testid={testId}
+            title={title}
+            aria-label={ariaLabel}
+            aria-selected={leftTab === id}
+            onClick={() => onChangeTab(id)}
+            className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              leftTab === id
+                ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
+                : 'text-slate-600 hover:text-slate-900 border border-transparent'
+            }`}
+          >
+            <TabIcon className="w-3 h-3 shrink-0" aria-hidden="true" />
+            {label}
+          </button>
+        ))}
       </div>
 
       {leftTab === 'components' ? (
@@ -1016,46 +994,282 @@ export function LeftSidebar({
         </div>
       ) : leftTab === 'templates' ? (
         <div
+          data-testid="templates-panel"
           className="p-3.5 flex-1 overflow-y-auto space-y-3"
-          aria-label="Szablony układów"
+          aria-label="Szablony układów i stron"
         >
-          <div className="space-y-0.5">
-            <h2 className="text-[11px] font-bold text-slate-500 tracking-wide">
-              Gotowe układy stron
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              Kliknij szablon, aby wstawić go na płótno.
-            </p>
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-0.5">
+              <h2 className="text-[11px] font-bold text-slate-500 tracking-wide">
+                Kreator szablonów stron
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Wybierz pełną stronę, sekcję lub zapisz własny układ.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="templates-open-figma-btn"
+              onClick={onOpenFigmaImport}
+              title="Importuj makietę z Figmy"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 shrink-0 transition-colors"
+            >
+              <Figma className="w-3 h-3 text-slate-900" />
+              <span>Figma</span>
+            </button>
           </div>
-          <div className="space-y-2">
-            {PAGE_TEMPLATES.map((tpl) => {
-              const Icon = TEMPLATE_ICONS[tpl.id] || LayoutTemplate;
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => onInsertPageTemplate(tpl.root)}
-                  className="w-full flex items-start gap-3 p-3 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl transition-all text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 group-hover:border-blue-200 flex items-center justify-center text-blue-600 shrink-0 mt-0.5">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-800 group-hover:text-blue-700 truncate">
-                        {tpl.name}
-                      </span>
-                      <span className="text-[10px] font-medium text-slate-400 shrink-0">
-                        {tpl.category}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 leading-snug">
-                      {tpl.description}
-                    </p>
-                  </div>
-                </button>
+
+          <div
+            role="group"
+            aria-label="Tryb wstawiania szablonu"
+            className="grid grid-cols-2 p-0.5 rounded-lg bg-slate-100 border border-slate-200"
+          >
+            <button
+              type="button"
+              data-testid="template-mode-replace"
+              aria-pressed={templateInsertMode === 'replace'}
+              onClick={() => setTemplateInsertMode('replace')}
+              className={`flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-semibold transition-colors ${
+                templateInsertMode === 'replace'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Replace className="w-3 h-3" />
+              Zastąp stronę
+            </button>
+            <button
+              type="button"
+              data-testid="template-mode-append"
+              aria-pressed={templateInsertMode === 'append'}
+              onClick={() => setTemplateInsertMode('append')}
+              className={`flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-semibold transition-colors ${
+                templateInsertMode === 'append'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Plus className="w-3 h-3" />
+              Dodaj sekcję
+            </button>
+          </div>
+
+          <div className="relative flex items-center">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+            <input
+              type="text"
+              data-testid="templates-search-input"
+              value={templateQuery}
+              onChange={(e) => setTemplateQuery(e.target.value)}
+              placeholder="Szukaj szablonu strony..."
+              className="w-full pl-8 pr-7 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+            />
+            {templateQuery && (
+              <button
+                type="button"
+                aria-label="Wyczyść szukanie szablonów"
+                onClick={() => setTemplateQuery('')}
+                className="absolute right-2 p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-4 gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+            {(
+              [
+                ['all', 'Wszystkie'],
+                ['page', 'Strony'],
+                ['section', 'Sekcje'],
+                ['custom', `Własne (${customPageTemplates.length})`],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                data-testid={`template-filter-${id}`}
+                aria-pressed={templateFilter === id}
+                onClick={() => setTemplateFilter(id)}
+                className={`py-1 px-1 rounded-md text-[10px] font-semibold transition-colors truncate ${
+                  templateFilter === id
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSaveCurrentPageTemplate(
+                customTplName.trim() || `Szablon ${customPageTemplates.length + 1}`,
+                ''
               );
-            })}
+              setCustomTplName('');
+              setTemplateFilter('custom');
+            }}
+            className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-700">
+                Zapisz bieżącą stronę jako szablon
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                data-testid="save-page-template-name-input"
+                value={customTplName}
+                onChange={(e) => setCustomTplName(e.target.value)}
+                placeholder="Nazwa szablonu..."
+                className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <button
+                type="submit"
+                data-testid="save-page-template-btn"
+                disabled={(nodes.root?.children.length ?? 0) === 0}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold rounded-lg transition-colors shrink-0"
+              >
+                <Save className="w-3 h-3" />
+                Zapisz
+              </button>
+            </div>
+          </form>
+
+          <div className="space-y-2">
+            {(() => {
+              const q = normalizeSearchText(templateQuery);
+              const builtInItems =
+                templateFilter === 'custom'
+                  ? []
+                  : PAGE_TEMPLATES.filter((tpl) => {
+                      if (
+                        templateFilter !== 'all' &&
+                        tpl.kind !== templateFilter
+                      ) {
+                        return false;
+                      }
+                      if (!q) return true;
+                      return (
+                        normalizeSearchText(tpl.name).includes(q) ||
+                        normalizeSearchText(tpl.description).includes(q) ||
+                        normalizeSearchText(tpl.category).includes(q)
+                      );
+                    });
+
+              const customItems =
+                templateFilter === 'page' || templateFilter === 'section'
+                  ? []
+                  : customPageTemplates.filter((tpl) => {
+                      if (!q) return true;
+                      return (
+                        normalizeSearchText(tpl.name).includes(q) ||
+                        normalizeSearchText(tpl.description).includes(q)
+                      );
+                    });
+
+              if (builtInItems.length === 0 && customItems.length === 0) {
+                return (
+                  <div className="py-6 px-3 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50 text-xs text-slate-500">
+                    {templateFilter === 'custom'
+                      ? 'Brak zapisanych własnych szablonów stron.'
+                      : 'Brak szablonów pasujących do wyszukiwania.'}
+                  </div>
+                );
+              }
+
+              return (
+                <>
+                  {customItems.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      data-testid={`custom-template-card-${tpl.id}`}
+                      className="flex items-start gap-2.5 p-2.5 bg-indigo-50/50 hover:bg-indigo-50 border border-indigo-200 rounded-xl transition-all group"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInsertPageTemplate(tpl.root, templateInsertMode, {
+                            flattenChildrenOnReplace: tpl.kind === 'page',
+                          })
+                        }
+                        className="flex-1 min-w-0 flex items-start gap-2.5 text-left focus-visible:outline-none"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-white border border-indigo-200 flex items-center justify-center text-indigo-600 shrink-0 mt-0.5">
+                          <Bookmark className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-800 group-hover:text-indigo-700 truncate">
+                              {tpl.name}
+                            </span>
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 shrink-0">
+                              {tpl.nodeCount} elem.
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 leading-snug">
+                            {tpl.description}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Usuń szablon ${tpl.name}`}
+                        onClick={() => onDeleteCustomPageTemplate(tpl.id)}
+                        className="p-1 text-slate-400 hover:text-rose-600 rounded-md transition-colors shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+
+                  {builtInItems.map((tpl) => {
+                    const Icon = TEMPLATE_ICONS[tpl.id] || LayoutTemplate;
+                    const isFullPage = tpl.kind === 'page';
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        data-testid={`template-card-${tpl.id}`}
+                        onClick={() =>
+                          onInsertPageTemplate(tpl.root, templateInsertMode, {
+                            flattenChildrenOnReplace: isFullPage,
+                          })
+                        }
+                        className="w-full flex items-start gap-3 p-3 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl transition-all text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 group-hover:border-blue-200 flex items-center justify-center text-blue-600 shrink-0 mt-0.5">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-800 group-hover:text-blue-700 truncate">
+                              {tpl.name}
+                            </span>
+                            <span
+                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                isFullPage
+                                  ? 'bg-blue-100 text-blue-700'
+                                  : 'bg-slate-200/70 text-slate-600'
+                              }`}
+                            >
+                              {isFullPage ? 'Pełna strona' : tpl.category}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 leading-snug">
+                            {tpl.description}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </>
+              );
+            })()}
           </div>
         </div>
       ) : leftTab === 'saved' ? (

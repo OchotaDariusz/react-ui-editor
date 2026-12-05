@@ -1,14 +1,25 @@
 import { Check, Code, Copy, Download, FileDown, Sparkles } from 'lucide-react';
-import type { ExportFormat, TargetFramework } from '../types/editor';
+import type {
+  BootstrapVersion,
+  ExportFormat,
+  TailwindVersion,
+  TargetFramework,
+  UiGraphicFramework,
+} from '../types/editor';
 import type { CodePreviewFormat } from '../utils/exportFormats';
+import { formatActiveFrameworkBadge } from '../utils/uiFrameworkEngine';
 
 interface CodeExportViewProps {
   reactCode: string;
   htmlCode: string;
   svgCode: string;
+  figmaCode?: string;
   activeFormat: CodePreviewFormat;
   onChangeFormat: (format: CodePreviewFormat) => void;
   targetFramework: TargetFramework;
+  uiFramework?: UiGraphicFramework;
+  tailwindVersion?: TailwindVersion;
+  bootstrapVersion?: BootstrapVersion;
   isPrettier: boolean;
   onTogglePrettier: () => void;
   copied: boolean;
@@ -21,9 +32,13 @@ export function CodeExportView({
   reactCode,
   htmlCode,
   svgCode,
+  figmaCode = '',
   activeFormat,
   onChangeFormat,
   targetFramework,
+  uiFramework = 'tailwind',
+  tailwindVersion = 'v4',
+  bootstrapVersion = '5.2.3',
   isPrettier,
   onTogglePrettier,
   copied,
@@ -43,6 +58,7 @@ export function CodeExportView({
       fileName: 'index.html',
     },
     { id: 'svg', label: 'SVG', fileName: 'design.svg' },
+    { id: 'figma', label: 'Figma JSON', fileName: 'design.figma.json' },
   ];
 
   const activeTab =
@@ -53,9 +69,15 @@ export function CodeExportView({
       ? htmlCode
       : activeFormat === 'svg'
         ? svgCode
-        : reactCode;
+        : activeFormat === 'figma'
+          ? figmaCode
+          : reactCode;
 
   const isJsxTab = activeFormat === 'react';
+  const uiFrameworkBadgeLabel = formatActiveFrameworkBadge(uiFramework, {
+    tailwindVersion,
+    bootstrapVersion,
+  });
 
   return (
     <div
@@ -67,6 +89,18 @@ export function CodeExportView({
           <div className="flex items-center gap-2 text-slate-100 text-sm font-semibold">
             <Code className="w-4 h-4 text-blue-400" />
             <span>{activeTab.fileName}</span>
+            <span
+              data-testid="code-export-ui-framework-badge"
+              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                uiFramework === 'bootstrap'
+                  ? 'bg-violet-500/20 border-violet-400/50 text-violet-300'
+                  : uiFramework === 'material'
+                    ? 'bg-sky-500/20 border-sky-400/50 text-sky-300'
+                    : 'bg-blue-500/20 border-blue-400/50 text-blue-300'
+              }`}
+            >
+              {uiFrameworkBadgeLabel}
+            </span>
             <span
               data-testid="code-export-framework-badge"
               className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
@@ -146,7 +180,7 @@ export function CodeExportView({
             className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           >
             <Download className="w-3.5 h-3.5" />
-            Pobierz .{activeFormat === 'react' ? 'jsx' : activeFormat}
+            Pobierz .{activeFormat === 'react' ? 'jsx' : activeFormat === 'figma' ? 'figma.json' : activeFormat}
           </button>
 
           <button

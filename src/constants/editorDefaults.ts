@@ -725,20 +725,614 @@ export const ELEMENT_TEMPLATES: Record<
 
 export type TemplateBlueprintNode = NodeBlueprint;
 
+export type PageTemplateKind = 'page' | 'section';
+
 export interface PageTemplateDefinition {
   id: string;
   name: string;
   description: string;
   category: string;
+  kind: PageTemplateKind;
   root: TemplateBlueprintNode;
 }
 
 export const PAGE_TEMPLATES: PageTemplateDefinition[] = [
   {
+    id: 'saas-landing-page',
+    name: 'SaaS Landing Page',
+    description: 'Pełna strona: Nawigacja + Hero + Funkcje + Cennik + Stopka',
+    category: 'Pełna strona',
+    kind: 'page',
+    root: {
+      type: 'Container',
+      name: 'SaaS Landing Page',
+      props: {
+        className: 'w-full flex flex-col gap-8 bg-white',
+      },
+      children: [
+        {
+          type: 'Container',
+          name: 'Top Navbar',
+          props: {
+            className:
+              'px-8 py-4 bg-white border border-slate-200 rounded-2xl flex flex-row items-center justify-between gap-4',
+          },
+          children: [
+            {
+              type: 'Heading',
+              name: 'Brand Logo',
+              content: 'NovaCloud',
+              props: { className: 'text-lg font-bold text-slate-900 tracking-tight' },
+            },
+            {
+              type: 'Container',
+              name: 'Nav Links',
+              props: { className: 'flex flex-row items-center gap-5' },
+              children: [
+                {
+                  type: 'Text',
+                  name: 'Nav Produkt',
+                  content: 'Produkt',
+                  props: { className: 'text-sm font-medium text-slate-600' },
+                },
+                {
+                  type: 'Text',
+                  name: 'Nav Cennik',
+                  content: 'Cennik',
+                  props: { className: 'text-sm font-medium text-slate-600' },
+                },
+                {
+                  type: 'Button',
+                  name: 'Nav CTA',
+                  content: 'Wypróbuj za darmo',
+                  props: {
+                    className:
+                      'px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 transition-colors',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'Container',
+          name: 'Hero Section',
+          props: {
+            className:
+              'p-10 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col items-center text-center gap-4',
+          },
+          children: [
+            {
+              type: 'Badge',
+              name: 'Hero Badge',
+              content: 'Nowa generacja workflow · v3.0',
+              props: {
+                className:
+                  'px-3 py-1 bg-blue-100 text-blue-700 text-xs font-semibold rounded-full',
+              },
+            },
+            {
+              type: 'Heading',
+              name: 'Hero Heading',
+              content: 'Projektuj i wdrażaj strony 5× szybciej',
+              props: {
+                className: 'text-4xl font-bold text-slate-900 tracking-tight max-w-2xl',
+              },
+            },
+            {
+              type: 'Text',
+              name: 'Hero Subtitle',
+              content:
+                'Kompletny szablon strony produktowej gotowy do personalizacji, podglądu responsywnego i eksportu do React lub Figmy.',
+              props: {
+                className: 'text-base text-slate-600 max-w-xl leading-relaxed',
+              },
+            },
+            {
+              type: 'Container',
+              name: 'Hero CTA Row',
+              props: { className: 'flex flex-row items-center justify-center gap-3 pt-2' },
+              children: [
+                {
+                  type: 'Button',
+                  name: 'Hero Primary CTA',
+                  content: 'Rozpocznij projekt',
+                  props: {
+                    className:
+                      'px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors font-semibold text-sm shadow-sm',
+                  },
+                },
+                {
+                  type: 'Button',
+                  name: 'Hero Secondary CTA',
+                  content: 'Zobacz prezentację',
+                  props: {
+                    className:
+                      'px-6 py-3 bg-white text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors font-semibold text-sm',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'Grid',
+          name: 'Core Benefits Grid',
+          props: { className: 'grid grid-cols-3 gap-4 items-stretch' },
+          children: [
+            {
+              type: 'Container',
+              name: 'Benefit 1',
+              props: {
+                className:
+                  'p-5 bg-white border border-slate-200 rounded-xl flex flex-col gap-2',
+              },
+              children: [
+                {
+                  type: 'Badge',
+                  name: 'Benefit 1 Tag',
+                  content: '01 · Szybkość',
+                  props: {
+                    className:
+                      'px-2.5 py-0.5 bg-indigo-50 text-indigo-700 text-[11px] font-semibold rounded-full w-fit',
+                  },
+                },
+                {
+                  type: 'Heading',
+                  name: 'Benefit 1 Title',
+                  content: 'Gotowe sekcje',
+                  props: { className: 'text-base font-bold text-slate-900' },
+                },
+                {
+                  type: 'Text',
+                  name: 'Benefit 1 Text',
+                  content: 'Łącz hero, cennik i siatki funkcji bez pisania CSS od zera.',
+                  props: { className: 'text-xs text-slate-600 leading-relaxed' },
+                },
+              ],
+            },
+            {
+              type: 'Container',
+              name: 'Benefit 2',
+              props: {
+                className:
+                  'p-5 bg-white border border-slate-200 rounded-xl flex flex-col gap-2',
+              },
+              children: [
+                {
+                  type: 'Badge',
+                  name: 'Benefit 2 Tag',
+                  content: '02 · Design System',
+                  props: {
+                    className:
+                      'px-2.5 py-0.5 bg-emerald-50 text-emerald-700 text-[11px] font-semibold rounded-full w-fit',
+                  },
+                },
+                {
+                  type: 'Heading',
+                  name: 'Benefit 2 Title',
+                  content: 'Tokeny i Figma',
+                  props: { className: 'text-base font-bold text-slate-900' },
+                },
+                {
+                  type: 'Text',
+                  name: 'Benefit 2 Text',
+                  content: 'Importuj makiety z Figmy i eksportuj gotowe zmienne motywu.',
+                  props: { className: 'text-xs text-slate-600 leading-relaxed' },
+                },
+              ],
+            },
+            {
+              type: 'Container',
+              name: 'Benefit 3',
+              props: {
+                className:
+                  'p-5 bg-white border border-slate-200 rounded-xl flex flex-col gap-2',
+              },
+              children: [
+                {
+                  type: 'Badge',
+                  name: 'Benefit 3 Tag',
+                  content: '03 · Produkcja',
+                  props: {
+                    className:
+                      'px-2.5 py-0.5 bg-blue-50 text-blue-700 text-[11px] font-semibold rounded-full w-fit',
+                  },
+                },
+                {
+                  type: 'Heading',
+                  name: 'Benefit 3 Title',
+                  content: 'Czysty kod',
+                  props: { className: 'text-base font-bold text-slate-900' },
+                },
+                {
+                  type: 'Text',
+                  name: 'Benefit 3 Text',
+                  content: 'Generuj semantyczny HTML5, React JSX lub plik SVG jednym kliknięciem.',
+                  props: { className: 'text-xs text-slate-600 leading-relaxed' },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'Container',
+          name: 'Page Footer',
+          props: {
+            className:
+              'px-8 py-6 bg-slate-900 rounded-2xl flex flex-row items-center justify-between gap-4',
+          },
+          children: [
+            {
+              type: 'Text',
+              name: 'Footer Copy',
+              content: '© 2026 NovaCloud · Wszelkie prawa zastrzeżone',
+              props: { className: 'text-xs text-slate-400' },
+            },
+            {
+              type: 'Button',
+              name: 'Footer CTA',
+              content: 'Kontakt z zespołem',
+              props: {
+                className:
+                  'px-4 py-2 bg-white text-slate-900 rounded-lg text-xs font-semibold hover:bg-slate-100 transition-colors',
+              },
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'portfolio-agency-page',
+    name: 'Portfolio & Studio',
+    description: 'Strona kreatywna: Header + Showcase projektów + Kontakt',
+    category: 'Pełna strona',
+    kind: 'page',
+    root: {
+      type: 'Container',
+      name: 'Portfolio Page',
+      props: { className: 'w-full flex flex-col gap-8 bg-white' },
+      children: [
+        {
+          type: 'Container',
+          name: 'Studio Header',
+          props: {
+            className:
+              'p-8 bg-slate-900 rounded-2xl flex flex-col items-start gap-4',
+          },
+          children: [
+            {
+              type: 'Badge',
+              name: 'Studio Availability',
+              content: 'Otwarci na nowe projekty Q2',
+              props: {
+                className:
+                  'px-3 py-1 bg-emerald-500/20 text-emerald-300 text-xs font-semibold rounded-full',
+              },
+            },
+            {
+              type: 'Heading',
+              name: 'Studio Title',
+              content: 'Projektujemy cyfrowe produkty, które zapadają w pamięć',
+              props: { className: 'text-3xl font-bold text-white max-w-xl' },
+            },
+            {
+              type: 'Text',
+              name: 'Studio Bio',
+              content:
+                'Niezależne studio designu i frontendu specjalizujące się w stronach produktowych i systemach UI.',
+              props: { className: 'text-sm text-slate-300 max-w-lg leading-relaxed' },
+            },
+          ],
+        },
+        {
+          type: 'Grid',
+          name: 'Case Studies Grid',
+          props: { className: 'grid grid-cols-2 gap-5' },
+          children: [
+            {
+              type: 'Container',
+              name: 'Case Study 1',
+              props: {
+                className:
+                  'p-5 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col gap-3',
+              },
+              children: [
+                {
+                  type: 'Image',
+                  name: 'Case 1 Cover',
+                  props: {
+                    src: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=900&q=80',
+                    className: 'w-full h-44 object-cover rounded-xl',
+                  },
+                },
+                {
+                  type: 'Heading',
+                  name: 'Case 1 Title',
+                  content: 'FinFlow Analytics',
+                  props: { className: 'text-lg font-bold text-slate-900' },
+                },
+                {
+                  type: 'Text',
+                  name: 'Case 1 Desc',
+                  content: 'Rebranding i panel analityczny dla platformy fintech.',
+                  props: { className: 'text-xs text-slate-600' },
+                },
+              ],
+            },
+            {
+              type: 'Container',
+              name: 'Case Study 2',
+              props: {
+                className:
+                  'p-5 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col gap-3',
+              },
+              children: [
+                {
+                  type: 'Image',
+                  name: 'Case 2 Cover',
+                  props: {
+                    src: 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=900&q=80',
+                    className: 'w-full h-44 object-cover rounded-xl',
+                  },
+                },
+                {
+                  type: 'Heading',
+                  name: 'Case 2 Title',
+                  content: 'Forma Design System',
+                  props: { className: 'text-lg font-bold text-slate-900' },
+                },
+                {
+                  type: 'Text',
+                  name: 'Case 2 Desc',
+                  content: 'Biblioteka 120 komponentów zsynchronizowana między Figmą i Reactem.',
+                  props: { className: 'text-xs text-slate-600' },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'Container',
+          name: 'Contact Bar',
+          props: {
+            className:
+              'p-6 bg-blue-50 border border-blue-200 rounded-2xl flex flex-row items-center justify-between gap-4',
+          },
+          children: [
+            {
+              type: 'Text',
+              name: 'Contact Prompt',
+              content: 'Masz pomysł na nową stronę lub aplikację? Porozmawiajmy.',
+              props: { className: 'text-sm font-semibold text-slate-800' },
+            },
+            {
+              type: 'Button',
+              name: 'Contact Button',
+              content: 'Napisz do nas',
+              props: {
+                className:
+                  'px-5 py-2.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 shrink-0',
+              },
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'auth-login-page',
+    name: 'Strona logowania',
+    description: 'Centered card z formularzem logowania i CTA',
+    category: 'Pełna strona',
+    kind: 'page',
+    root: {
+      type: 'Container',
+      name: 'Auth Page Wrapper',
+      props: {
+        className:
+          'p-12 bg-slate-100 rounded-2xl flex flex-col items-center justify-center min-h-[480px]',
+      },
+      children: [
+        {
+          type: 'Container',
+          name: 'Auth Card',
+          props: {
+            className:
+              'w-full max-w-md p-8 bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col gap-4',
+          },
+          children: [
+            {
+              type: 'Badge',
+              name: 'Auth Brand Tag',
+              content: 'Panel klienta',
+              props: {
+                className:
+                  'px-2.5 py-0.5 bg-blue-100 text-blue-700 text-xs font-semibold rounded-full w-fit',
+              },
+            },
+            {
+              type: 'Heading',
+              name: 'Auth Title',
+              content: 'Zaloguj się do konta',
+              props: { className: 'text-2xl font-bold text-slate-900' },
+            },
+            {
+              type: 'Text',
+              name: 'Auth Subtitle',
+              content: 'Wpisz swoje dane dostępowe, aby przejść do projektów.',
+              props: { className: 'text-sm text-slate-500' },
+            },
+            {
+              type: 'Input',
+              name: 'Email Field',
+              props: {
+                placeholder: 'twoj@email.pl',
+                className:
+                  'w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-800',
+              },
+            },
+            {
+              type: 'Input',
+              name: 'Password Field',
+              props: {
+                placeholder: 'Hasło (min. 8 znaków)',
+                className:
+                  'w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-800',
+              },
+            },
+            {
+              type: 'Button',
+              name: 'Submit Login',
+              content: 'Zaloguj się',
+              props: {
+                className:
+                  'w-full px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold text-sm text-center',
+              },
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'dashboard-overview-page',
+    name: 'Panel Dashboard',
+    description: 'Nagłówek KPI + 3 metryki + sekcja aktywności',
+    category: 'Pełna strona',
+    kind: 'page',
+    root: {
+      type: 'Container',
+      name: 'Dashboard Shell',
+      props: {
+        className: 'p-6 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col gap-6',
+      },
+      children: [
+        {
+          type: 'Container',
+          name: 'Dashboard Topbar',
+          props: {
+            className: 'flex flex-row items-center justify-between gap-4',
+          },
+          children: [
+            {
+              type: 'Heading',
+              name: 'Dashboard Title',
+              content: 'Przegląd sprzedaży',
+              props: { className: 'text-2xl font-bold text-slate-900' },
+            },
+            {
+              type: 'Button',
+              name: 'Dashboard Export',
+              content: 'Pobierz raport',
+              props: {
+                className:
+                  'px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800',
+              },
+            },
+          ],
+        },
+        {
+          type: 'Grid',
+          name: 'KPI Metrics Grid',
+          props: { className: 'grid grid-cols-3 gap-4' },
+          children: [
+            {
+              type: 'Container',
+              name: 'KPI 1',
+              props: {
+                className: 'p-4 bg-white border border-slate-200 rounded-xl flex flex-col gap-1',
+              },
+              children: [
+                {
+                  type: 'Text',
+                  name: 'KPI 1 Label',
+                  content: 'Przychód (MRR)',
+                  props: { className: 'text-xs font-medium text-slate-500' },
+                },
+                {
+                  type: 'Heading',
+                  name: 'KPI 1 Value',
+                  content: '48 250 zł',
+                  props: { className: 'text-2xl font-bold text-slate-900' },
+                },
+              ],
+            },
+            {
+              type: 'Container',
+              name: 'KPI 2',
+              props: {
+                className: 'p-4 bg-white border border-slate-200 rounded-xl flex flex-col gap-1',
+              },
+              children: [
+                {
+                  type: 'Text',
+                  name: 'KPI 2 Label',
+                  content: 'Aktywni klienci',
+                  props: { className: 'text-xs font-medium text-slate-500' },
+                },
+                {
+                  type: 'Heading',
+                  name: 'KPI 2 Value',
+                  content: '1 284',
+                  props: { className: 'text-2xl font-bold text-slate-900' },
+                },
+              ],
+            },
+            {
+              type: 'Container',
+              name: 'KPI 3',
+              props: {
+                className: 'p-4 bg-white border border-slate-200 rounded-xl flex flex-col gap-1',
+              },
+              children: [
+                {
+                  type: 'Text',
+                  name: 'KPI 3 Label',
+                  content: 'Konwersja',
+                  props: { className: 'text-xs font-medium text-slate-500' },
+                },
+                {
+                  type: 'Heading',
+                  name: 'KPI 3 Value',
+                  content: '4.8%',
+                  props: { className: 'text-2xl font-bold text-emerald-600' },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'Container',
+          name: 'Activity Card',
+          props: {
+            className: 'p-5 bg-white border border-slate-200 rounded-xl flex flex-col gap-2',
+          },
+          children: [
+            {
+              type: 'Heading',
+              name: 'Activity Title',
+              content: 'Ostatnie zamówienia',
+              props: { className: 'text-base font-bold text-slate-900' },
+            },
+            {
+              type: 'Text',
+              name: 'Activity Summary',
+              content: 'Wszystkie płatności za ostatnie 24 godziny zostały rozliczone poprawnie.',
+              props: { className: 'text-xs text-slate-600' },
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: 'hero-section',
     name: 'Hero Section',
     description: 'Nagłówek + opis + podwójne CTA',
     category: 'Marketing',
+    kind: 'section',
     root: {
       type: 'Container',
       name: 'Hero Section',
@@ -808,6 +1402,7 @@ export const PAGE_TEMPLATES: PageTemplateDefinition[] = [
     name: 'Pricing Table',
     description: '3-kolumnowe karty planów cenowych',
     category: 'Konwersja',
+    kind: 'section',
     root: {
       type: 'Container',
       name: 'Pricing Section',
@@ -981,6 +1576,7 @@ export const PAGE_TEMPLATES: PageTemplateDefinition[] = [
     name: 'Features Grid',
     description: 'Siatka 3 funkcji z opisami',
     category: 'Produkt',
+    kind: 'section',
     root: {
       type: 'Container',
       name: 'Features Section',
@@ -1098,6 +1694,7 @@ export const PAGE_TEMPLATES: PageTemplateDefinition[] = [
     name: 'CTA Banner',
     description: 'Ciemny baner wezwania do działania',
     category: 'Konwersja',
+    kind: 'section',
     root: {
       type: 'Container',
       name: 'CTA Banner',

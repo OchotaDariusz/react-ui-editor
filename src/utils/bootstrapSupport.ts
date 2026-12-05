@@ -8,6 +8,7 @@ import type {
 import { buildThemeCssRules, isContainerNodeType } from './editorLogic';
 import { buildElementCustomStyleCssRules } from './cssEditor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
+import { escapeHtmlAttr, escapeHtmlText } from './escaping';
 
 export const BOOTSTRAP_VERSION_STORAGE_KEY =
   'react_ui_editor_bootstrap_version_v1';
@@ -842,16 +843,6 @@ export function getBootstrapClassesForVersion(
     );
   });
 }
-
-const escapeHtmlAttr = (value: string): string =>
-  value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-
-const escapeHtmlText = (value: string): string =>
-  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function renderPreviewNodeHtml(nodes: NodesMap, id: string, indent = '    '): string {
   const node = nodes[id];
