@@ -42,6 +42,7 @@ import {
 import { getSafeDomMetadataAttrs } from '../utils/elementMetadata';
 import { isNodeLockedInTree } from '../utils/alignAndLock';
 import { canInlineEditNode } from '../utils/studioEnhancements';
+import { canvasClassName } from '../utils/responsiveCanvas';
 
 interface DragItem {
   id?: string;
@@ -618,7 +619,7 @@ export const CanvasNode = memo(function CanvasNode({
         : 'outline-1 outline-dashed outline-indigo-400/75 -outline-offset-1'
       : '';
   const baseClassName =
-    `${node.props.className || ''} ${rootFillClass} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim();
+    `${canvasClassName(node.props.className)} ${rootFillClass} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim();
 
   const dndDataProps = {
     ...getSafeDomMetadataAttrs(node.htmlAttrs),
@@ -1167,12 +1168,12 @@ export const CanvasNode = memo(function CanvasNode({
           ref={attachRef}
           {...dndDataProps}
           onClick={handleClick}
-          className={`${outerClassName} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
+          className={`${canvasClassName(outerClassName)} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
         >
           {dragHandle}
           {resizeHandles}
           <input
-            className={`${innerClassName} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
+            className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
             placeholder={node.props.placeholder}
             readOnly
           />
@@ -1222,12 +1223,12 @@ export const CanvasNode = memo(function CanvasNode({
           ref={attachRef}
           {...dndDataProps}
           onClick={handleClick}
-          className={`${outerClassName} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
+          className={`${canvasClassName(outerClassName)} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
         >
           {dragHandle}
           {resizeHandles}
           <img
-            className={`${innerClassName} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
+            className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
             src={node.props.src}
             alt={node.name || 'Element graficzny'}
             referrerPolicy="no-referrer"
@@ -1247,11 +1248,11 @@ export const CanvasNode = memo(function CanvasNode({
           {...dndDataProps}
           data-icon-name={node.props.iconName || 'Star'}
           onClick={handleClick}
-          className={`${wrapperClassName} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim()}
+          className={`${canvasClassName(wrapperClassName)} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim()}
         >
           {dragHandle}
           {resizeHandles}
-          <IconComponent className={iconClassName} aria-hidden="true" />
+          <IconComponent className={canvasClassName(iconClassName)} aria-hidden="true" />
         </span>
       );
     }

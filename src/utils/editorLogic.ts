@@ -1405,7 +1405,7 @@ export const splitIconClasses = (
 };
 
 export const ZOOM_LEVELS = [
-  0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5,
+  0.25, 0.33, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5,
 ] as const;
 
 export const DEFAULT_ZOOM = 1;
@@ -1414,18 +1414,15 @@ export const stepZoom = (
   currentZoom: number,
   direction: 'in' | 'out'
 ): number => {
-  const currentIdx = ZOOM_LEVELS.findIndex(
-    (z) => Math.abs(z - currentZoom) < 0.001
-  );
-  const safeIdx = currentIdx === -1 ? ZOOM_LEVELS.indexOf(1) : currentIdx;
-  const nextIdx =
-    direction === 'in'
-      ? Math.min(ZOOM_LEVELS.length - 1, safeIdx + 1)
-      : Math.max(0, safeIdx - 1);
-  return ZOOM_LEVELS[nextIdx];
+  return direction === 'in'
+    ? ZOOM_LEVELS.find((level) => level > currentZoom + 0.001) ?? ZOOM_LEVELS[ZOOM_LEVELS.length - 1]
+    : [...ZOOM_LEVELS].reverse().find((level) => level < currentZoom - 0.001) ?? ZOOM_LEVELS[0];
 };
 
 const ZOOM_SCALE_CLASSES: Record<number, string> = {
+  0.25: '[transform:scale(0.25)]',
+  0.33: '[transform:scale(0.33)]',
+  0.4: '[transform:scale(0.4)]',
   0.5: '[transform:scale(0.5)]',
   0.6: '[transform:scale(0.6)]',
   0.7: '[transform:scale(0.7)]',

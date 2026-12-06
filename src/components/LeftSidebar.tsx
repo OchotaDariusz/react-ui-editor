@@ -69,6 +69,7 @@ import type { UiLibraryComponent } from '../utils/uiLibrary';
 import { AssetsPanel } from './AssetsPanel';
 import { LayerTreeItem } from './LayerTreeItem';
 import { LibraryPanel } from './LibraryPanel';
+import { SectionLibraryPanel } from './SectionLibraryPanel';
 
 interface LeftSidebarProps {
   leftTab: LeftTab;
@@ -453,6 +454,7 @@ export function LeftSidebar({
   onDuplicateNodeById,
   onDeleteNodeById,
 }: LeftSidebarProps) {
+  const [libraryMode, setLibraryMode] = useState<'sections' | 'components'>('sections');
   const [searchQuery, setSearchQuery] = useState('');
   const [iconQuery, setIconQuery] = useState('');
   const [savedQuery, setSavedQuery] = useState('');
@@ -712,6 +714,18 @@ export function LeftSidebar({
 
       {leftTab === 'components' ? (
         <div className="p-3.5 flex-1 overflow-y-auto space-y-4">
+          <button
+            type="button"
+            onClick={() => { setLibraryMode('sections'); onChangeTab('library'); }}
+            className="flex w-full items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-left transition-colors hover:border-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <LayoutTemplate className="h-5 w-5 shrink-0 text-indigo-600" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs font-semibold text-indigo-900">Zacznij od gotowej sekcji</span>
+              <span className="mt-1 block text-[10px] text-indigo-700">Hero, funkcje, cennik i więcej</span>
+            </span>
+            <Plus className="h-4 w-4 shrink-0 text-indigo-600" />
+          </button>
           <div className="space-y-1.5">
             <div className="relative">
               <Search
@@ -925,11 +939,20 @@ export function LeftSidebar({
           )}
         </div>
       ) : leftTab === 'library' ? (
-        <LibraryPanel
-          nodes={nodes}
-          selectedId={selectedId}
-          onInsertLibraryComponent={onInsertLibraryComponent}
-        />
+        <>
+          <div className="mx-3.5 mt-3 flex shrink-0 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1" role="group" aria-label="Rodzaj biblioteki">
+            {([['sections', 'Sekcje strony'], ['components', 'Komponenty']] as const).map(([id, label]) => (
+              <button key={id} type="button" aria-pressed={libraryMode === id} onClick={() => setLibraryMode(id)} className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${libraryMode === id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {libraryMode === 'sections' ? (
+            <SectionLibraryPanel nodes={nodes} selectedId={selectedId} onInsert={onInsertLibraryComponent} />
+          ) : (
+            <LibraryPanel nodes={nodes} selectedId={selectedId} onInsertLibraryComponent={onInsertLibraryComponent} />
+          )}
+        </>
       ) : leftTab === 'icons' ? (
         <div
           className="p-3.5 flex-1 overflow-y-auto space-y-3"

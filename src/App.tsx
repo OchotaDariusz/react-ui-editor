@@ -5,6 +5,7 @@ import { AutoSaveToast } from './components/AutoSaveToast';
 import { CanvasBreadcrumb } from './components/CanvasBreadcrumb';
 import { CanvasNode } from './components/CanvasNode';
 import { CanvasRulers } from './components/CanvasRulers';
+import { CanvasStatusBar } from './components/CanvasStatusBar';
 import { CodeExportView } from './components/CodeExportView';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { EditorToolbar } from './components/EditorToolbar';
@@ -45,9 +46,7 @@ import {
   DEFAULT_SEO_METADATA,
   DEFAULT_THEME_VARS,
   INITIAL_NODES,
-  LEFT_SIDEBAR_COLLAPSED_STORAGE_KEY,
   RECENT_SEARCHES_STORAGE_KEY,
-  RIGHT_SIDEBAR_COLLAPSED_STORAGE_KEY,
   RULERS_VISIBLE_STORAGE_KEY,
   SAVED_COMPONENTS_STORAGE_KEY,
   SEO_STORAGE_KEY,
@@ -106,7 +105,6 @@ import {
   generateId,
   generateReactJSX,
   getParentNodeId,
-  getZoomScaleClass,
   groupNodesIntoContainer,
   insertAssetAtTarget,
   insertAssetIntoTree,
@@ -132,6 +130,10 @@ import {
   type DropPosition,
 } from './utils/editorLogic';
 import { useTemporaryFlag } from './hooks/useTemporaryFlag';
+import { useEditorHistory } from './hooks/useEditorHistory';
+import { useResponsiveCanvas } from './hooks/useResponsiveCanvas';
+import { useWorkspacePanels } from './hooks/useWorkspacePanels';
+import { commitHistory } from './utils/editorHistory';
 import {
   readStoredBoolean,
   readStoredJson,
@@ -325,8 +327,9 @@ function loadInitialAssets(): ImportedAsset[] {
 }
 
 export default function App() {
-  const [history, setHistory] = useState<HistoryState>(loadInitialHistory);
+  const { history, setHistory, commitNodes, undo: handleUndo, redo: handleRedo } = useEditorHistory(loadInitialHistory);
   const nodes = history.present;
+  const responsiveCanvasCss = useResponsiveCanvas(nodes);
   const [themeVars, setThemeVars] = useState<ThemeVariable[]>(loadInitialThemeVars);
   const [seoMetadata, setSeoMetadata] = useState<SeoMetadata>(
     loadInitialSeoMetadata
@@ -349,17 +352,14 @@ export default function App() {
 
   const [leftTab, setLeftTab] = useState<LeftTab>('components');
   const [viewport, setViewport] = useState<ViewportMode>('desktop');
+  const [customCanvasWidth, setCustomCanvasWidth] = useState<number | null>(null);
+  const canvasWidth = customCanvasWidth ?? (viewport === 'mobile' ? 375 : viewport === 'tablet' ? 768 : 1024);
   const [zoom, setZoom] = useState<number>(DEFAULT_ZOOM);
   const [showGuides, setShowGuides] = useState<boolean>(false);
   const [showRulers, setShowRulers] = useState<boolean>(() =>
     readStoredBoolean(RULERS_VISIBLE_STORAGE_KEY, false)
   );
-  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState<boolean>(() =>
-    readStoredBoolean(LEFT_SIDEBAR_COLLAPSED_STORAGE_KEY, false)
-  );
-  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState<boolean>(() =>
-    readStoredBoolean(RIGHT_SIDEBAR_COLLAPSED_STORAGE_KEY, false)
-  );
+  const { compact: compactWorkspace, leftSidebarCollapsed, rightSidebarCollapsed, setLeftSidebarCollapsed, setRightSidebarCollapsed, dismissDrawer } = useWorkspacePanels();
   const [previewMode, setPreviewMode] = useState<boolean>(false);
   const [previewRuntimeMode, setPreviewRuntimeMode] = useState<
     'canvas' | 'html-preview' | 'mui-react-preview'
@@ -440,6 +440,17 @@ export default function App() {
     useState<StyleClipboardPayload | null>(null);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const canvasViewportRef = useRef<HTMLDivElement | null>(null);
+  const changeViewport = useCallback((mode: ViewportMode) => {
+    setViewport(mode);
+    setCustomCanvasWidth(null);
+    setResponsivePreview(false);
+    setShowCode(false);
+  }, []);
+  const fitCanvas = useCallback(() => {
+    const available = (canvasScrollRef.current?.clientWidth ?? canvasWidth) - (showRulers ? 64 : 48);
+    setZoom(Math.max(0.25, Math.min(1, Math.floor(available / canvasWidth * 100) / 100)));
+  }, [canvasWidth, showRulers]);
+  useEffect(() => { fitCanvas(); }, [fitCanvas, leftSidebarCollapsed, rightSidebarCollapsed]);
   const nodesRef = useRef<NodesMap>(nodes);
   nodesRef.current = nodes;
 
@@ -552,20 +563,6 @@ export default function App() {
   }, [showShortcutsModal]);
 
   useEffect(() => {
-    writeStoredString(
-      LEFT_SIDEBAR_COLLAPSED_STORAGE_KEY,
-      String(leftSidebarCollapsed)
-    );
-  }, [leftSidebarCollapsed]);
-
-  useEffect(() => {
-    writeStoredString(
-      RIGHT_SIDEBAR_COLLAPSED_STORAGE_KEY,
-      String(rightSidebarCollapsed)
-    );
-  }, [rightSidebarCollapsed]);
-
-  useEffect(() => {
     writeStoredString(RULERS_VISIBLE_STORAGE_KEY, String(showRulers));
   }, [showRulers]);
 
@@ -628,47 +625,6 @@ export default function App() {
       }
     }
   }, [nodes, selectedIds]);
-
-  const commitNodes = useCallback(
-    (updater: NodesMap | ((curr: NodesMap) => NodesMap)) => {
-      setHistory((curr) => {
-        const nextPresent =
-          typeof updater === 'function' ? updater(curr.present) : updater;
-        if (nextPresent === curr.present) return curr;
-        const nextPast = [...curr.past, curr.present].slice(-40);
-        return {
-          past: nextPast,
-          present: nextPresent,
-          future: [],
-        };
-      });
-    },
-    []
-  );
-
-  const handleUndo = useCallback(() => {
-    setHistory((curr) => {
-      if (curr.past.length === 0) return curr;
-      const previous = curr.past[curr.past.length - 1];
-      return {
-        past: curr.past.slice(0, -1),
-        present: previous,
-        future: [curr.present, ...curr.future],
-      };
-    });
-  }, []);
-
-  const handleRedo = useCallback(() => {
-    setHistory((curr) => {
-      if (curr.future.length === 0) return curr;
-      const next = curr.future[0];
-      return {
-        past: [...curr.past, curr.present],
-        present: next,
-        future: curr.future.slice(1),
-      };
-    });
-  }, []);
 
   const recordComponentHistory = useCallback(
     (
@@ -1511,11 +1467,7 @@ export default function App() {
           setComponentHistory((hist) =>
             refreshAddedComponentHistoryEntry(hist, nextPresent, nodeId)
           );
-          return {
-            past: [...curr.past, baseBeforeResize].slice(-40),
-            present: nextPresent,
-            future: [],
-          };
+          return commitHistory(curr, nextPresent, baseBeforeResize);
         });
       } else {
         setHistory((curr) => {
@@ -1617,6 +1569,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (
         (e.ctrlKey || e.metaKey) &&
         e.shiftKey &&
@@ -1632,7 +1585,7 @@ export default function App() {
       const isEditableInput =
         (tag === 'INPUT' && !(target as HTMLInputElement).readOnly) ||
         tag === 'TEXTAREA' ||
-        tag === 'SELECT';
+        tag === 'SELECT' || target?.isContentEditable || Boolean(target?.closest('[role="dialog"]'));
 
       if (isEditableInput) return;
 
@@ -1756,7 +1709,7 @@ export default function App() {
   );
   const generatedHtml = useMemo(
     () =>
-      uiFramework === 'bootstrap'
+      uiFramework === 'bootstrap' && !Object.values(nodes).some((node) => node.sourceLibrary === 'tailwind')
         ? buildBootstrapPlainHtmlDocument({
             nodes,
             bootstrapVersion,
@@ -1814,14 +1767,14 @@ export default function App() {
   );
   const plainHtmlPreviewDoc = useMemo(
     () =>
-      buildConditionalPlainHtmlDocument({
+      uiFramework !== 'material' ? generatedHtml : buildConditionalPlainHtmlDocument({
         nodes,
         themeVars,
         sharedThemeCss,
         seo: seoMetadata,
         bootstrapVersion,
       }),
-    [nodes, themeVars, sharedThemeCss, seoMetadata, bootstrapVersion]
+    [nodes, themeVars, sharedThemeCss, seoMetadata, bootstrapVersion, generatedHtml, uiFramework]
   );
 
   const handleCopyCode = useCallback(
@@ -2210,13 +2163,6 @@ export default function App() {
 
   const selectedNode = nodes[selectedId];
 
-  const viewportWidthClass =
-    viewport === 'mobile'
-      ? 'max-w-[375px]'
-      : viewport === 'tablet'
-        ? 'max-w-[768px]'
-        : 'max-w-5xl';
-
   return (
     <DndProvider backend={HTML5Backend}>
       {themeCssRules && <style id="editor-theme-vars">{themeCssRules}</style>}
@@ -2237,8 +2183,13 @@ export default function App() {
       {arbitrarySizeCssRules && (
         <style id="editor-arbitrary-size-vars">{arbitrarySizeCssRules}</style>
       )}
+      <style id="editor-responsive-canvas" data-responsive-canvas>{responsiveCanvasCss}</style>
       <div className="flex h-screen w-full bg-slate-100 font-sans text-slate-900 overflow-hidden">
+        {compactWorkspace && (!leftSidebarCollapsed || !rightSidebarCollapsed) && (
+          <button type="button" aria-label="Close workspace panel" className="fixed inset-0 z-30 bg-slate-950/40" onClick={dismissDrawer} />
+        )}
         {!leftSidebarCollapsed && (
+          <div className={compactWorkspace ? 'fixed inset-y-0 left-0 z-40 flex w-80 max-w-[calc(100vw-48px)] shadow-2xl [&>aside]:w-full' : 'contents'}>
           <LeftSidebar
             leftTab={leftTab}
             onChangeTab={setLeftTab}
@@ -2288,6 +2239,7 @@ export default function App() {
             onDuplicateNodeById={handleDuplicateNodeById}
             onDeleteNodeById={handleDeleteNodeById}
           />
+          </div>
         )}
 
         <main className="relative flex-1 flex flex-col min-w-0 overflow-hidden">
@@ -2299,11 +2251,7 @@ export default function App() {
             confirmReset={confirmReset}
             onReset={handleResetCanvas}
             viewport={viewport}
-            onChangeViewport={(mode) => {
-              setViewport(mode);
-              setResponsivePreview(false);
-              setShowCode(false);
-            }}
+            onChangeViewport={changeViewport}
             zoom={zoom}
             onZoomIn={() => setZoom((z) => stepZoom(z, 'in'))}
             onZoomOut={() => setZoom((z) => stepZoom(z, 'out'))}
@@ -2477,8 +2425,7 @@ export default function App() {
                   selectedId={selectedId}
                   selectedIds={selectedIds}
                   onSelectViewportForEditing={(nextViewport) => {
-                    setViewport(nextViewport);
-                    setResponsivePreview(false);
+                    changeViewport(nextViewport);
                     setPreviewMode(false);
                   }}
                   onExitResponsivePreview={() => setResponsivePreview(false)}
@@ -2494,7 +2441,8 @@ export default function App() {
               ) : previewMode && previewRuntimeMode === 'html-preview' ? (
                 <div
                   data-canvas-artboard="true"
-                  className={`${viewportWidthClass} mx-auto h-full bg-white shadow-lg rounded-2xl border border-slate-200 overflow-hidden`}
+                  style={{ width: canvasWidth, minWidth: canvasWidth, zoom }}
+                  className="mx-auto h-full bg-white shadow-lg rounded-2xl ring-1 ring-slate-200 overflow-hidden"
                 >
                   <iframe
                     title={`Plain HTML Preview (Bootstrap ${bootstrapVersion})`}
@@ -2507,7 +2455,8 @@ export default function App() {
               ) : previewMode && previewRuntimeMode === 'mui-react-preview' ? (
                 <div
                   data-canvas-artboard="true"
-                  className={`${viewportWidthClass} mx-auto`}
+                  style={{ width: canvasWidth, minWidth: canvasWidth, zoom }}
+                  className="mx-auto"
                 >
                   <MuiReactPagePreview nodes={nodes} themeVars={themeVars} />
                 </div>
@@ -2516,13 +2465,10 @@ export default function App() {
                   ref={canvasViewportRef}
                   data-testid="canvas-viewport"
                   data-canvas-artboard="true"
+                  style={{ width: canvasWidth, minWidth: canvasWidth, zoom, containerType: 'inline-size', containerName: 'studio-canvas' }}
                   data-viewport={viewport}
                   data-zoom={Math.round(zoom * 100)}
-                  className={`relative ${viewportWidthClass} ${getZoomScaleClass(
-                    zoom
-                  )} ${
-                    zoom > 1 ? 'origin-top-left' : 'origin-top'
-                  } mx-auto min-h-full flex flex-col bg-white shadow-lg rounded-2xl border border-slate-200 overflow-hidden transition-all duration-200`}
+                  className="relative mx-auto min-h-full flex flex-col bg-white shadow-lg rounded-xl ring-1 ring-slate-200 overflow-hidden"
                 >
                   <CanvasNode
                     id="root"
@@ -2555,6 +2501,24 @@ export default function App() {
               )}
             </div>
           </div>
+
+          {!showCode && !responsivePreview && !previewMode && (
+            <CanvasStatusBar
+              width={canvasWidth}
+              onChangeWidth={(width) => {
+                setCustomCanvasWidth(width);
+                setViewport(width >= 1024 ? 'desktop' : width >= 768 ? 'tablet' : 'mobile');
+              }}
+              onFit={fitCanvas}
+              nodeCount={Math.max(0, Object.keys(nodes).length - 1)}
+              selectionName={selectedNode?.name || 'Page'}
+              selectionCount={selectedIds.length}
+              canEdit={selectedId !== 'root' && !isNodeLockedInTree(nodes, selectedId)}
+              onDuplicate={handleDuplicateSelectedNode}
+              onDelete={selectedIds.length > 1 ? handleBulkDeleteNodes : handleDeleteSelectedNode}
+              onGroup={() => handleGroupNodesIntoContainer(selectedIds)}
+            />
+          )}
 
           <KeyboardShortcutsModal
             open={showShortcutsModal}
@@ -2598,7 +2562,10 @@ export default function App() {
         </main>
 
         {!rightSidebarCollapsed && (
+          <div className={compactWorkspace ? 'fixed inset-y-0 right-0 z-40 flex w-[360px] max-w-[calc(100vw-48px)] shadow-2xl [&>aside]:w-full' : 'contents'}>
           <InspectorPanel
+            responsiveViewport={viewport}
+            onChangeResponsiveViewport={changeViewport}
             selectedId={selectedId}
             selectedIds={selectedIds}
             selectedNode={selectedNode}
@@ -2662,6 +2629,7 @@ export default function App() {
             onConvertCanvasToFramework={handleConvertCanvasToFramework}
             onConvertSelectedNodeToFramework={handleConvertSelectedNodeToFramework}
           />
+          </div>
         )}
       </div>
       <AutoSaveToast
