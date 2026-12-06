@@ -49,6 +49,7 @@ interface EditorToolbarProps {
   onToggleResponsivePreview: () => void;
   showCode: boolean;
   onToggleShowCode: () => void;
+  onOpenCodeWorkspace?: () => void;
   nodes: NodesMap;
   layerSearchQuery: string;
   onChangeLayerSearchQuery: (query: string) => void;
@@ -110,7 +111,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
     onToggleRightSidebar, multiSelectMode, multiSelectCount, onToggleMultiSelect,
     copiedJson, onCopyTreeJson, isExportingPdf, onExportFormat, onOpenFigmaModal,
     previewMode, onTogglePreview, responsivePreview, onToggleResponsivePreview,
-    showCode, onToggleShowCode, nodes, layerSearchQuery, onChangeLayerSearchQuery,
+    showCode, onToggleShowCode, onOpenCodeWorkspace, nodes, layerSearchQuery, onChangeLayerSearchQuery,
     onSelectLayerSearchResult, onOpenWebpageImport, themeMode, onToggleThemeMode,
     activeProjectName, projectSavedFlash, onOpenProjectsModal, onQuickSaveProject,
     targetFramework, onChangeTargetFramework, uiFramework, tailwindVersion,
@@ -202,6 +203,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
           <ToolButton icon={Edit3} label="Edycja" active={editing} onClick={enterEdit}><span>Edycja</span></ToolButton>
           <ToolButton icon={Eye} label="Podgląd" active={previewMode && !showCode && !responsivePreview} onClick={enterPreview}><span>Podgląd</span></ToolButton>
           <ToolButton icon={Code} label="Kod" active={showCode} onClick={() => { if (!showCode) onToggleShowCode(); }}><span>Kod</span></ToolButton>
+          <ToolButton icon={FileCode2} label="Code & scripts" onClick={onOpenCodeWorkspace}><span>Scripts</span></ToolButton>
         </div>
 
         <div className="studio-primary-actions">

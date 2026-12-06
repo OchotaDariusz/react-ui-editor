@@ -601,6 +601,8 @@ const buildNodeJSX = (
   const props = node.props || {};
   const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
   let propsStr = cleanClass ? ` className="${escapeAttr(cleanClass)}"` : '';
+  propsStr += ` data-node-id="${escapeAttr(id)}"`;
+  if (id === 'root' && hasCode(nodes)) propsStr += ' ref={codeRoot}';
   propsStr += formatHtmlAttrsForJsx(node.htmlAttrs);
 
   if (node.type === 'Input' && props.placeholder) {
@@ -615,6 +617,8 @@ const buildNodeJSX = (
   const nl = pretty ? '\n' : '';
   const selfSpace = pretty ? ' ' : '';
   const safeContent = escapeJsxText(node.content || '');
+
+  if (node.type === 'CodeBlock') return `${indent}<div${propsStr} dangerouslySetInnerHTML={{ __html: ${scriptJson(codeMarkup(id, props))} }} />${nl}`;
 
   if (isContainerNodeType(node.type)) {
     if (node.children.length === 0) {
@@ -672,6 +676,7 @@ export const generateReactJSX = (
   const cleanTitle = seo?.title?.trim();
   const cleanDesc = seo?.description?.trim();
   const cleanCanonical = seo?.canonicalUrl?.trim();
+  const codeEffect = reactCodeEffect(nodes);
 
   if (formatMode === 'minified') {
     const iconImportMin =
@@ -697,7 +702,7 @@ export const generateReactJSX = (
       seoMinParts.length > 0
         ? `<>${seoMinParts.join('')}${rootMarkupMin}</>`
         : rootMarkupMin;
-    return `import React from'react';${iconImportMin}export default function GeneratedUI(){return(${bodyMin});}`;
+    return `import React from'react';${iconImportMin}export default function GeneratedUI(){${codeEffect}return(${bodyMin});}`;
   }
 
   const iconImport =
@@ -723,12 +728,12 @@ export const generateReactJSX = (
 
   if (seoLines.length > 0) {
     const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true);
-    return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n  return (\n    <>\n${seoLines.join(
+    return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n${codeEffect}  return (\n    <>\n${seoLines.join(
       '\n'
     )}\n${rootMarkup}    </>\n  );\n}\n`;
   }
 
-  return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n  return (\n${buildNodeJSX(
+  return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n${codeEffect}  return (\n${buildNodeJSX(
     nodes,
     'root',
     '    ',
@@ -1206,6 +1211,7 @@ export const removeTailwindTokenAt = (
 };
 
 const VALID_NODE_TYPES = new Set<NodeType>([
+  'CodeBlock',
   'Container',
   'Grid',
   'Heading',

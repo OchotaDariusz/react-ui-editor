@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { applyCode } from './utils/codeWorkspace';
+const CodeWorkspace = lazy(() => import('./components/CodeWorkspace'));
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { AutoSaveToast } from './components/AutoSaveToast';
@@ -366,6 +368,8 @@ export default function App() {
   >('canvas');
   const [responsivePreview, setResponsivePreview] = useState<boolean>(false);
   const [showCode, setShowCode] = useState<boolean>(false);
+  const [codeWorkspaceOpen, setCodeWorkspaceOpen] = useState(false);
+  const [codeWorkspaceLoaded, setCodeWorkspaceLoaded] = useState(false);
   const [targetFramework, setTargetFramework] = useState<TargetFramework>(
     loadSavedTargetFramework
   );
@@ -2165,6 +2169,7 @@ export default function App() {
 
   return (
     <DndProvider backend={HTML5Backend}>
+      {codeWorkspaceLoaded && <Suspense fallback={null}><CodeWorkspace nodes={nodes} selectedId={selectedId} open={codeWorkspaceOpen} onClose={() => setCodeWorkspaceOpen(false)} onApply={(id, draft) => commitNodes(current => applyCode(current, id, draft))} onAddBlock={() => handleAddNode('CodeBlock')} /></Suspense>}
       {themeCssRules && <style id="editor-theme-vars">{themeCssRules}</style>}
       {canvasFrameworkScopedCss && (
         <style id="editor-canvas-framework-css">
@@ -2288,6 +2293,7 @@ export default function App() {
             }}
             showCode={showCode}
             onToggleShowCode={() => setShowCode((s) => !s)}
+            onOpenCodeWorkspace={() => { setCodeWorkspaceLoaded(true); setCodeWorkspaceOpen(true); }}
             nodes={nodes}
             layerSearchQuery={layerSearchQuery}
             onChangeLayerSearchQuery={setLayerSearchQuery}

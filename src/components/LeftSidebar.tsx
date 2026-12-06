@@ -128,6 +128,7 @@ const BASIC_COMPONENTS: Array<{
   keywords: string;
   icon: typeof Layout;
 }> = [
+  { type: 'CodeBlock', label: 'Code block', keywords: 'html css javascript code custom raw snippets', icon: Square },
   {
     type: 'Container',
     label: 'Kontener',

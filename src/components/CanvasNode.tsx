@@ -1006,6 +1006,12 @@ export const CanvasNode = memo(function CanvasNode({
   }
 
   switch (node.type) {
+    case 'CodeBlock':
+      return <div ref={attachRef} {...dndDataProps} className={`${baseClassName} relative`} onClick={handleClick}>
+        {dragHandle}{resizeHandles}
+        {!previewMode && <div className="text-[10px] bg-slate-900 text-white px-2 py-1">HTML / CSS / JS · Open Code & scripts to edit</div>}
+        <iframe title={`${node.name} static preview`} sandbox="" tabIndex={-1} srcDoc={`<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}${(node.props.codeCss || '').replace(/<\/style/gi, '<\\/style')}</style></head><body>${node.props.codeHtml || ''}</body></html>`} className="w-full min-h-[180px] border-0 pointer-events-none" />
+      </div>;
     case 'Container':
     case 'Grid':
       return (

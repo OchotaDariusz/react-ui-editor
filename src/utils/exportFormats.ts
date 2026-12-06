@@ -4,6 +4,7 @@ import type {
   SeoMetadata,
   ThemeVariable,
 } from '../types/editor';
+import { codeStyles, withRuntime } from './codeWorkspace';
 import {
   buildThemeCssRules,
   isContainerNodeType,
@@ -94,7 +95,7 @@ const buildNodeHtml = (
     node.customStyleCss && node.customStyleCss.trim().length > 0
   );
   let attrStr = cleanClass ? ` class="${escapeXmlAttr(cleanClass)}"` : '';
-  if (hasCustomCss) {
+  {
     attrStr += ` data-node-id="${escapeXmlAttr(id)}"`;
   }
   if (hasOverrides) {
@@ -117,6 +118,9 @@ const buildNodeHtml = (
     )}"`;
   }
 
+  if (node.type === 'CodeBlock') {
+    return `${indent}<div${attrStr}><style>${codeStyles(id, props.codeCss || '').replace(/<\/style/gi, '<\\/style')}</style>${props.codeHtml || ''}</div>\n`;
+  }
   if (isContainerNodeType(node.type)) {
     const tag = ctx.semanticHtml5 ? resolveSemanticContainerTag(node, id) : 'div';
     if (node.children.length === 0) {
@@ -180,6 +184,7 @@ export const generateHtmlExport = (
     sharedThemeCss?: string;
     bootstrapVersion?: BootstrapVersion;
     semanticHtml5?: boolean;
+    includeScripts?: boolean;
   }
 ): string => {
   const title = seo?.title?.trim() || 'React UI Studio Export';
@@ -251,9 +256,10 @@ export const generateHtmlExport = (
         .join('\n')}\n`
     : '';
 
-  return `<!DOCTYPE html>\n<html lang="pl">\n<head>\n${headLines.join(
+  const documentHtml = `<!DOCTYPE html>\n<html lang="pl">\n<head>\n${headLines.join(
     '\n'
   )}\n</head>\n<body class="bg-slate-50 min-h-screen antialiased">\n${bodyMarkup}${scriptFooter}</body>\n</html>\n`;
+  return options?.includeScripts === false ? documentHtml : withRuntime(documentHtml, nodes);
 };
 
 const wrapTextLines = (
