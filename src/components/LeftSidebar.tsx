@@ -4,6 +4,7 @@ import {
   BookOpen,
   Bookmark,
   Clock,
+  Code2,
   Copy,
   CreditCard,
   Eye,
@@ -128,7 +129,7 @@ const BASIC_COMPONENTS: Array<{
   keywords: string;
   icon: typeof Layout;
 }> = [
-  { type: 'CodeBlock', label: 'Code block', keywords: 'html css javascript code custom raw snippets', icon: Square },
+  { type: 'CodeBlock', label: 'Code block', keywords: 'html css javascript code custom raw snippets kod skrypty', icon: Code2 },
   {
     type: 'Container',
     label: 'Kontener',

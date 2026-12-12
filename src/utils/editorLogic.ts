@@ -24,6 +24,7 @@ import type {
 } from '../types/editor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { formatHtmlAttrsForJsx } from './elementMetadata';
+import { codeMarkup, hasCode, reactCodeEffect, scriptJson } from './codeWorkspace';
 import {
   escapeHtmlAttr as escapeAttr,
   escapeHtmlText,
@@ -594,15 +595,19 @@ const buildNodeJSX = (
   nodes: NodesMap,
   id: string,
   indent = '    ',
-  pretty = true
+  pretty = true,
+  includeSelectors = hasCode(nodes),
+  rootRef = false
 ): string => {
   const node = nodes[id];
-  if (!node) return '';
+  if (!node || (id !== 'root' && node.hidden)) return '';
   const props = node.props || {};
   const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
   let propsStr = cleanClass ? ` className="${escapeAttr(cleanClass)}"` : '';
-  propsStr += ` data-node-id="${escapeAttr(id)}"`;
-  if (id === 'root' && hasCode(nodes)) propsStr += ' ref={codeRoot}';
+  if (includeSelectors || node.customStyleCss?.trim()) {
+    propsStr += ` data-node-id="${escapeAttr(id)}"`;
+  }
+  if (id === 'root' && includeSelectors && rootRef) propsStr += ' ref={codeRoot}';
   propsStr += formatHtmlAttrsForJsx(node.htmlAttrs);
 
   if (node.type === 'Input' && props.placeholder) {
@@ -618,7 +623,9 @@ const buildNodeJSX = (
   const selfSpace = pretty ? ' ' : '';
   const safeContent = escapeJsxText(node.content || '');
 
-  if (node.type === 'CodeBlock') return `${indent}<div${propsStr} dangerouslySetInnerHTML={{ __html: ${scriptJson(codeMarkup(id, props))} }} />${nl}`;
+  if (node.type === 'CodeBlock') {
+    return `${indent}<div${propsStr} dangerouslySetInnerHTML={{ __html: ${scriptJson(codeMarkup(id, props))} }} />${nl}`;
+  }
 
   if (isContainerNodeType(node.type)) {
     if (node.children.length === 0) {
@@ -626,7 +633,7 @@ const buildNodeJSX = (
     }
     const childIndent = pretty ? `${indent}  ` : '';
     const inner = node.children
-      .map((cId) => buildNodeJSX(nodes, cId, childIndent, pretty))
+      .map((cId) => buildNodeJSX(nodes, cId, childIndent, pretty, includeSelectors))
       .join('');
     return `${indent}<div${propsStr}>${nl}${inner}${indent}</div>${nl}`;
   }
@@ -697,12 +704,13 @@ export const generateReactJSX = (
         `<link rel="canonical" href="${escapeAttr(cleanCanonical)}"/>`
       );
     }
-    const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false);
+    const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false, Boolean(codeEffect), true);
     const bodyMin =
       seoMinParts.length > 0
         ? `<>${seoMinParts.join('')}${rootMarkupMin}</>`
         : rootMarkupMin;
-    return `import React from'react';${iconImportMin}export default function GeneratedUI(){${codeEffect}return(${bodyMin});}`;
+    const compactEffect = codeEffect.replace(/\n\s*/g, ' ');
+    return `import React from'react';${iconImportMin}export default function GeneratedUI(){${compactEffect}return(${bodyMin});}`;
   }
 
   const iconImport =
@@ -727,7 +735,7 @@ export const generateReactJSX = (
   }
 
   if (seoLines.length > 0) {
-    const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true);
+    const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true, Boolean(codeEffect), true);
     return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n${codeEffect}  return (\n    <>\n${seoLines.join(
       '\n'
     )}\n${rootMarkup}    </>\n  );\n}\n`;
@@ -737,6 +745,8 @@ export const generateReactJSX = (
     nodes,
     'root',
     '    ',
+    true,
+    Boolean(codeEffect),
     true
   )}  );\n}\n`;
 };

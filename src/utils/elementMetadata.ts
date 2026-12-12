@@ -178,7 +178,7 @@ export function removeNodeHtmlAttrInTree(
   };
 }
 
-const SKIPPED_JSX_HTML_ATTRS = new Set(['class', 'classname', 'style']);
+const SKIPPED_JSX_HTML_ATTRS = new Set(['class', 'classname', 'style', 'data-node-id', 'ref']);
 
 /**
  * Serializes custom `data-*`, `aria-*`, `role`, and other valid `htmlAttrs`

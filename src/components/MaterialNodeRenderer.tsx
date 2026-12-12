@@ -19,6 +19,7 @@ import AddIcon from '@mui/icons-material/Add';
 import RemoveIcon from '@mui/icons-material/Remove';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import type { EditorNode, NodesMap, ThemeVariable } from '../types/editor';
+import { CodeBlockPreview } from './CodeBlockPreview';
 
 interface MaterialMuiNodeViewProps {
   node: EditorNode;
@@ -328,6 +329,14 @@ export function MuiReactPagePreview({ nodes, themeVars }: MuiReactPagePreviewPro
     if (!node || (id !== 'root' && node.hidden)) return null;
 
     const childElements = (node.children || []).map((cid) => renderTree(cid));
+
+    if (node.type === 'CodeBlock') {
+      return (
+        <div key={id} data-node-id={id} className={`relative ${node.props.className || ''}`}>
+          <CodeBlockPreview node={node} />
+        </div>
+      );
+    }
 
     if (node.sourceLibrary === 'mui-v9' && node.materialMeta?.componentTag) {
       return (

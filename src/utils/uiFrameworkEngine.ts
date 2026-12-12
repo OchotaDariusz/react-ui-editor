@@ -396,7 +396,7 @@ export function convertSingleNodeToFramework(
   options: FrameworkConversionOptions,
   allNodes?: NodesMap
 ): EditorNode {
-  if (node.locked) return node;
+  if (node.locked || node.type === 'CodeBlock') return node;
 
   const isRoot = node.id === 'root';
   const bsSource: LibrarySourceId =

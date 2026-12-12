@@ -1,85 +1,282 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Bookmark, Check, Code2, Copy, Monitor, Play, Plus, Square, Terminal, Trash2, X } from 'lucide-react';
 import type { NodesMap } from '../types/editor';
+import { isNodeLockedInTree } from '../utils/alignAndLock';
 import { applyCode, readCode, readSnippets, nodeSelector, SNIPPET_PRESETS, withRuntime, type CodeDraft, type ScriptSnippet } from '../utils/codeWorkspace';
 import { generateHtmlExport } from '../utils/exportFormats';
+import './codeWorkspace.css';
 
 const SourceEditor = lazy(() => import('./SourceEditor'));
 const STORAGE = 'studio-personal-snippets-v1';
-const fresh = (name = 'New snippet', source = '// root is this block, or the page root.\n// Helpers: on(target, event, handler), timeout, interval, cleanup\n') => ({ id: crypto.randomUUID(), name, source, enabled: true });
-const button = 'px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-40 text-xs';
+type Language = 'html' | 'css' | 'js';
+type ConsoleLine = { level: string; name: string; message: string };
 
-export default function CodeWorkspace({ nodes, selectedId, open, onClose, onApply, onAddBlock }: { nodes: NodesMap; selectedId: string; open: boolean; onClose: () => void; onApply: (id: string, draft: CodeDraft) => void; onAddBlock: () => void }) {
-  const [target, setTarget] = useState('root');
-  const [drafts, setDrafts] = useState<Record<string, CodeDraft>>({});
-  const [tab, setTab] = useState<'html' | 'css' | 'js'>('js');
-  const [snippetId, setSnippetId] = useState('');
-  const [saved, setSaved] = useState<ScriptSnippet[]>(() => { try { return readSnippets(localStorage.getItem(STORAGE) || ''); } catch { return []; } });
-  const [message, setMessage] = useState('');
-  const [run, setRun] = useState<{ session: string; html: string } | null>(null);
-  const [logs, setLogs] = useState<string[]>([]);
+interface WorkspaceProps {
+  nodes: NodesMap;
+  selectedId: string;
+  open: boolean;
+  onClose: () => void;
+  onApply: (id: string, draft: CodeDraft) => void;
+  onAddBlock: () => void;
+  renderPreview?: (nodes: NodesMap) => string;
+}
+
+const freshSnippet = (name = 'New snippet', source = '// root is this block or the page root.\n') => ({
+  id: crypto.randomUUID(), name, source, enabled: true,
+});
+const defaultPreview = (nodes: NodesMap) => generateHtmlExport(nodes, [], undefined, { includeScripts: false });
+const initialLibrary = () => {
+  try { return readSnippets(localStorage.getItem(STORAGE) || ''); }
+  catch { return []; }
+};
+
+export default function CodeWorkspace({ nodes, selectedId, open, onClose, onApply, onAddBlock, renderPreview = defaultPreview }: WorkspaceProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
-  useEffect(() => { if (open) { setTarget(nodes[selectedId]?.type === 'CodeBlock' ? selectedId : 'root'); setTab(nodes[selectedId]?.type === 'CodeBlock' ? 'html' : 'js'); } else setRun(null); }, [open, selectedId]);
-  useEffect(() => { if (!nodes[target]) { setTarget('root'); setRun(null); } }, [nodes, target]);
+  const splitter = useRef<HTMLDivElement>(null);
+  const [targetId, setTargetId] = useState('root');
+  const [drafts, setDrafts] = useState<Record<string, CodeDraft>>({});
+  const [language, setLanguage] = useState<Language>('js');
+  const [snippetId, setSnippetId] = useState('');
+  const [saved, setSaved] = useState(initialLibrary);
+  const [notice, setNotice] = useState('');
+  const [run, setRun] = useState<{ session: string; html: string } | null>(null);
+  const [logs, setLogs] = useState<ConsoleLine[]>([]);
+  const [split, setSplit] = useState(50);
+  const [pane, setPane] = useState<'library' | 'source' | 'preview'>('source');
+
+  const target = nodes[targetId] ? targetId : 'root';
+  const committed = useMemo(() => readCode(nodes, target), [nodes, target]);
+  const draft = drafts[target] ?? committed;
+  const dirty = Boolean(drafts[target]);
+  const pendingTargets = Object.keys(drafts).filter(id => id !== target && nodes[id]);
+  const locked = isNodeLockedInTree(nodes, target) || Boolean(nodes[target]?.locked);
+  const snippet = draft.snippets.find(s => s.id === snippetId) ?? draft.snippets[0];
+  const tab = target === 'root' ? 'js' : language;
+
+  function chooseTarget(id: string) {
+    setTargetId(id);
+    setLanguage(id === 'root' ? 'js' : 'html');
+    setSnippetId('');
+    setPane('source');
+    setNotice('');
+    setRun(null);
+    setLogs([]);
+  }
+
+  const selectedBlock = nodes[selectedId]?.type === 'CodeBlock' ? selectedId : 'root';
+  useLayoutEffect(() => {
+    if (open) chooseTarget(selectedBlock);
+    else setRun(null);
+  }, [open, selectedBlock]);
+
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!element || !open) return;
+    element.showModal();
+    return () => { if (element.open) element.close(); };
+  }, [open]);
+
   useEffect(() => {
-    const receive = (event: MessageEvent) => {
+    const syncLibrary = (e: StorageEvent) => { if (e.key === STORAGE || e.key === null) setSaved(initialLibrary()); };
+    window.addEventListener('storage', syncLibrary);
+    return () => window.removeEventListener('storage', syncLibrary);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open || !run) return;
+    function receive(event: MessageEvent) {
       const data = event.data;
-      if (!run || event.source !== frame.current?.contentWindow || data?.session !== run.session || data?.kind !== 'studio-console' || typeof data.message !== 'string') return;
-      setLogs(lines => [...lines.slice(-199), `[${String(data.name).slice(0, 100)}] ${String(data.level)}: ${data.message.slice(0, 4000)}`]);
-    };
+      if (!data || event.source !== frame.current?.contentWindow || data.kind !== 'studio-console' || data.session !== run?.session) return;
+      if (typeof data.name !== 'string' || typeof data.level !== 'string' || typeof data.message !== 'string') return;
+      const line = { name: data.name.slice(0, 100), level: data.level.slice(0, 10), message: data.message.slice(0, 4000) };
+      setLogs(lines => [...lines.slice(-199), line]);
+    }
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [run]);
-  const draft = drafts[target] || readCode(nodes, target);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(readCode(nodes, target));
-  const snippet = draft.snippets.find(s => s.id === snippetId) || draft.snippets[0];
-  const update = (patch: Partial<CodeDraft>) => setDrafts(current => ({ ...current, [target]: { ...draft, ...patch } }));
-  const editSnippet = (patch: Partial<ScriptSnippet>) => update({ snippets: draft.snippets.map(s => s.id === snippet?.id ? { ...s, ...patch } : s) });
-  const insert = (name?: string, source?: string) => { const item = fresh(name, source); update({ snippets: [...draft.snippets, item] }); setSnippetId(item.id); setTab('js'); };
-  const discard = () => setDrafts(current => { const next = { ...current }; delete next[target]; return next; });
-  const previewNodes = applyCode(nodes, target, draft);
-  const passiveHtml = generateHtmlExport(previewNodes, [], undefined, { includeScripts: false });
-  const saveLibrary = (items: ScriptSnippet[]) => { try { localStorage.setItem(STORAGE, JSON.stringify(items)); setSaved(items); setMessage('Snippet library saved locally.'); } catch { setMessage('Unable to save snippet library: local storage is full or unavailable.'); } };
-  return <div hidden={!open} className="fixed inset-3 z-[100] bg-white text-slate-900 rounded-xl shadow-2xl border border-slate-300 overflow-hidden" role="dialog" aria-modal="true" aria-label="Code and scripts workspace" onKeyDown={event => event.stopPropagation()}>
-    <div className="h-full flex flex-col">
-      <header className="flex flex-wrap items-center gap-2 p-3 border-b bg-slate-50">
-        <strong className="mr-3">Code & scripts</strong>
-        <select aria-label="Code target" className={button} value={target} onChange={e => { setTarget(e.target.value); setTab(e.target.value === 'root' ? 'js' : 'html'); }}>
-          <option value="root">Page scripts</option>{Object.values(nodes).filter(n => n.type === 'CodeBlock').map(n => <option key={n.id} value={n.id}>{n.name}</option>)}
+  }, [open, run]);
+
+  function update(patch: Partial<CodeDraft>) {
+    if (locked) return;
+    setNotice('');
+    setDrafts(current => {
+      const next = { ...current };
+      const edited = { ...(current[target] ?? committed), ...patch };
+      if (JSON.stringify(edited) === JSON.stringify(committed)) delete next[target];
+      else next[target] = edited;
+      return next;
+    });
+  }
+
+  function discard() {
+    setDrafts(current => { const next = { ...current }; delete next[target]; return next; });
+    setNotice('');
+  }
+
+  function apply() {
+    if (locked || !dirty) return;
+    onApply(target, draft);
+    discard();
+    setNotice('Changes applied. Use builder undo to revert.');
+  }
+
+  function editSnippet(patch: Partial<ScriptSnippet>) {
+    update({ snippets: draft.snippets.map(item => item.id === snippet?.id ? { ...item, ...patch } : item) });
+  }
+
+  function showSnippet(id: string) {
+    setSnippetId(id);
+    setLanguage('js');
+    setPane('source');
+  }
+
+  function insert(name?: string, source?: string) {
+    const item = freshSnippet(name, source);
+    update({ snippets: [...draft.snippets, item] });
+    showSnippet(item.id);
+  }
+
+  function move(index: number, step: number) {
+    const items = [...draft.snippets];
+    const [item] = items.splice(index, 1);
+    items.splice(index + step, 0, item);
+    update({ snippets: items });
+  }
+
+  function saveLibrary(next: ScriptSnippet[]) {
+    try {
+      localStorage.setItem(STORAGE, JSON.stringify(next));
+      setSaved(next);
+      setNotice('Personal snippet library updated.');
+    } catch { setNotice('Could not save your library. Check available browser storage.'); }
+  }
+
+  async function copySelector() {
+    const selector = nodeSelector(selectedId);
+    try { await navigator.clipboard.writeText(selector); setNotice('Selected element selector copied.'); }
+    catch { setNotice(selector); }
+  }
+
+  const previewNodes = useMemo(() => Object.entries(drafts).reduce(
+    (tree, [id, value]) => nodes[id] && !isNodeLockedInTree(nodes, id) ? applyCode(tree, id, value) : tree,
+    nodes,
+  ), [nodes, drafts]);
+  const deferredNodes = useDeferredValue(previewNodes);
+  const passiveHtml = useMemo(() => open && !run ? renderPreview(deferredNodes) : '', [open, run, renderPreview, deferredNodes]);
+
+  function runPreview() {
+    const session = crypto.randomUUID();
+    setLogs([]);
+    setRun({ session, html: withRuntime(renderPreview(previewNodes), previewNodes, session) });
+    setPane('preview');
+  }
+
+  const clampSplit = (value: number) => setSplit(Math.max(25, Math.min(75, value)));
+  const resizeAt = (x: number) => {
+    const rect = splitter.current?.getBoundingClientRect();
+    if (rect?.width) clampSplit(Math.round(100 * (x - rect.left) / rect.width));
+  };
+
+  if (!open) return null;
+  return <dialog ref={dialog} className="code-workspace" aria-labelledby="code-workspace-title"
+    onCancel={e => { e.preventDefault(); onClose(); }}
+    onKeyDown={event => event.stopPropagation()}
+    onKeyDownCapture={event => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== 's' && key !== 'enter') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (key === 's') apply();
+      else runPreview();
+    }}>
+    <div className="cw-layout">
+      <header className="cw-header">
+        <h2 id="code-workspace-title"><Code2 size={20} />Code &amp; scripts</h2>
+        <select aria-label="Code target" value={target} onChange={e => chooseTarget(e.target.value)}>
+          <option value="root">Page scripts{drafts.root ? ' •' : ''}</option>
+          {Object.values(nodes).filter(node => node.type === 'CodeBlock').map(node => (
+            <option key={node.id} value={node.id}>{node.name}{drafts[node.id] ? ' •' : ''}</option>
+          ))}
         </select>
-        <button className={button} onClick={onAddBlock}>+ Code block</button>
-        <span className="text-xs text-slate-500 mr-auto">{dirty ? 'Unapplied draft' : 'Applied'} · {run ? 'Running snapshot' : 'Scripts stopped'}</span>
-        <button className={button} disabled={!dirty || nodes[target]?.locked} onClick={() => { onApply(target, draft); discard(); setMessage('Applied as one undo step.'); }}>Apply</button>
-        <button className={button} disabled={!drafts[target]} onClick={discard}>Discard</button>
-        <button className={`${button} bg-blue-600 !text-white`} onClick={() => { const session = crypto.randomUUID(); setLogs([]); setRun({ session, html: withRuntime(passiveHtml, previewNodes, session) }); }}>Run</button>
-        <button className={button} disabled={!run} onClick={() => setRun(null)}>Stop</button>
-        <button className={button} onClick={onClose}>Close</button>
+        <button onClick={onAddBlock}><Plus />Code block</button>
+        <div className="cw-actions">
+          <button disabled={!dirty || locked} onClick={apply} title="Apply changes (Ctrl/Cmd+S)"><Check />Apply</button>
+          <button disabled={!dirty} onClick={discard}>Discard</button>
+          <button className="cw-primary" onClick={runPreview} title="Run draft (Ctrl/Cmd+Enter)"><Play />Run</button>
+          <button disabled={!run} onClick={() => setRun(null)}><Square />Stop</button>
+          <button aria-label="Close" title="Close workspace" onClick={onClose}><X /></button>
+        </div>
       </header>
-      <div className="flex flex-1 min-h-0 overflow-auto">
-        <aside className="w-56 shrink-0 border-r p-3 overflow-auto space-y-3">
-          <div className="flex justify-between items-center"><strong className="text-xs uppercase">Scripts · ordered</strong><button className={button} onClick={() => insert()}>+</button></div>
-          {draft.snippets.map((s, index) => <div key={s.id} className={`p-2 border rounded ${s.id === snippet?.id && tab === 'js' ? 'border-blue-500 bg-blue-50' : 'border-slate-200'}`}>
-            <div className="flex gap-2"><input type="checkbox" aria-label={`Enable ${s.name}`} checked={s.enabled} onChange={e => update({ snippets: draft.snippets.map(item => item.id === s.id ? { ...item, enabled: e.target.checked } : item) })} /><button className="text-xs truncate" onClick={() => { setSnippetId(s.id); setTab('js'); }}>{s.name}</button></div>
-            <div className="flex gap-2 mt-2 text-xs"><button disabled={index === 0} aria-label={`Move ${s.name} up`} onClick={() => { const list = [...draft.snippets]; [list[index - 1], list[index]] = [list[index], list[index - 1]]; update({ snippets: list }); }}>↑</button><button disabled={index === draft.snippets.length - 1} aria-label={`Move ${s.name} down`} onClick={() => { const list = [...draft.snippets]; [list[index + 1], list[index]] = [list[index], list[index + 1]]; update({ snippets: list }); }}>↓</button><button onClick={() => insert(`${s.name} copy`, s.source)}>Copy</button><button onClick={() => update({ snippets: draft.snippets.filter(item => item.id !== s.id) })}>Delete</button></div>
+      <nav className="cw-mobile-nav" aria-label="Workspace panes">
+        {(['library', 'source', 'preview'] as const).map(p => <button key={p} aria-pressed={p === pane} onClick={() => setPane(p)}>{p === 'library' ? 'Snippets' : p === 'source' ? 'Editor' : 'Preview'}</button>)}
+      </nav>
+      <div className="cw-body" data-pane={pane}>
+        <aside className="cw-library">
+          <div className="cw-section-title"><h3>Scripts in order</h3><button aria-label="Add snippet" disabled={locked} onClick={() => insert()}><Plus /></button></div>
+          <ol className="cw-scripts">
+            {draft.snippets.map((s, i) => <li key={s.id} data-selected={tab === 'js' && s.id === snippet?.id}>
+              <div className="cw-snippet-title">
+                <input type="checkbox" disabled={locked} aria-label={`Enable ${s.name}`} checked={s.enabled} onChange={e => update({ snippets: draft.snippets.map(v => v.id === s.id ? { ...v, enabled: e.target.checked } : v) })} />
+                <button title={s.name} onClick={() => showSnippet(s.id)}>{s.name || 'Untitled script'}</button>
+              </div>
+              <div className="cw-row-tools">
+                <button aria-label={`Move ${s.name} up`} title="Move up" disabled={locked || i === 0} onClick={() => move(i, -1)}><ArrowUp /></button>
+                <button aria-label={`Move ${s.name} down`} title="Move down" disabled={locked || i === draft.snippets.length - 1} onClick={() => move(i, 1)}><ArrowDown /></button>
+                <button aria-label={`Duplicate ${s.name}`} title="Duplicate" disabled={locked} onClick={() => insert(`${s.name} copy`, s.source)}><Copy /></button>
+                <button aria-label={`Delete ${s.name}`} title="Delete snippet" disabled={locked} onClick={() => update({ snippets: draft.snippets.filter(item => item.id !== s.id) })}><Trash2 /></button>
+              </div>
+            </li>)}
+          </ol>
+          <label className="cw-presets">Add a preset
+            <select aria-label="Snippet preset" value="" disabled={locked} onChange={e => { const preset = SNIPPET_PRESETS.find(p => p.name === e.target.value); if (preset) insert(preset.name, preset.source); }}>
+              <option value="">Choose behavior…</option>{SNIPPET_PRESETS.map(p => <option key={p.name}>{p.name}</option>)}
+            </select>
+          </label>
+          <h3>Personal library</h3>
+          {saved.length === 0 && <p>Save a snippet from the editor to reuse it across projects.</p>}
+          {saved.map(s => <div key={s.id} className="cw-library-item">
+            <button disabled={locked} title="Insert a copy" onClick={() => insert(s.name, s.source)}><Bookmark />{s.name || 'Untitled script'}</button>
+            <button aria-label={`Delete saved ${s.name}`} onClick={() => saveLibrary(saved.filter(v => v.id !== s.id))}><X /></button>
           </div>)}
-          <label className="block text-xs font-semibold">Add a preset<select aria-label="Snippet preset" className={`${button} w-full mt-2`} value="" onChange={e => { const preset = SNIPPET_PRESETS[Number(e.target.value)]; if (preset) insert(preset.name, preset.source); }}><option value="">Choose behavior…</option>{SNIPPET_PRESETS.map((p, i) => <option key={p.name} value={i}>{p.name}</option>)}</select></label>
-          <strong className="block text-xs uppercase">Personal library</strong>
-          {saved.map(s => <div key={s.id} className="flex gap-1 text-xs"><button className="text-left flex-1 text-blue-700" onClick={() => insert(s.name, s.source)}>{s.name}</button><button aria-label={`Delete saved ${s.name}`} onClick={() => saveLibrary(saved.filter(item => item.id !== s.id))}>×</button></div>)}
-          <p className="text-xs text-slate-500">Insert creates an independent copy. Use root to find elements, on() for events, timeout()/interval() for timers, cleanup() for teardown.</p>
-          <button className={`${button} w-full`} onClick={async () => { try { await navigator.clipboard.writeText(nodeSelector(selectedId)); setMessage('Selected element selector copied.'); } catch { setMessage(nodeSelector(selectedId)); } }}>Copy selected selector</button>
+          <button className="cw-copy" onClick={copySelector}><Copy />Copy selected selector</button>
         </aside>
-        <section className="flex flex-col min-h-0 min-w-[280px] w-1/2 border-r overflow-hidden" style={{ resize: 'horizontal', maxWidth: '75%' }}>
-          <nav className="flex gap-2 p-2 border-b">{(['html', 'css', 'js'] as const).filter(t => target !== 'root' || t === 'js').map(t => <button key={t} className={`${button} ${tab === t ? 'bg-blue-100' : ''}`} onClick={() => setTab(t)}>{t.toUpperCase()}</button>)}</nav>
-          {tab === 'js' && snippet && <div className="flex gap-2 p-2 border-b"><input aria-label="Snippet name" value={snippet.name} className="min-w-0 flex-1 border rounded px-2 text-sm" onChange={e => editSnippet({ name: e.target.value })} /><button className={button} onClick={() => saveLibrary([...saved, fresh(snippet.name, snippet.source)])}>Save snippet</button></div>}
-          <div className="flex-1 min-h-0">{tab === 'js' && !snippet ? <div className="p-6 text-sm text-slate-500">Add a snippet or choose a preset to start.</div> : <Suspense fallback={<p className="p-4">Loading editor…</p>}><SourceEditor key={`${target}:${tab}:${tab === 'js' ? snippet?.id : ''}`} language={tab} value={tab === 'js' ? snippet?.source || '' : draft[tab]} onChange={value => tab === 'js' ? editSnippet({ source: value }) : update({ [tab]: value })} /></Suspense>}</div>
-          <div className="p-2 text-xs border-t text-slate-500">Ctrl/Cmd+F to search · Changes stay in your draft until Apply.</div>
-        </section>
-        <section className="flex-1 min-w-[250px] flex flex-col min-h-0 bg-slate-100">
-          <div className="p-2 border-b text-xs font-semibold">{run ? 'Interactive preview · press Run to refresh' : 'Static preview · scripts disabled'}</div>
-          {open && <iframe ref={frame} key={run?.session || 'static'} title="Code preview" sandbox={run ? 'allow-scripts' : ''} srcDoc={run?.html || passiveHtml} className="bg-white w-full flex-1 border-0" />}
-          <div className="h-36 overflow-auto bg-slate-950 text-slate-200 text-xs font-mono p-3" aria-label="Script console" role="log"><button className="float-right text-slate-400" onClick={() => setLogs([])}>Clear</button>{logs.length ? logs.map((line, i) => <div key={i} className={line.includes('error:') ? 'text-red-300' : ''}>{line}</div>) : 'Console output appears here after Run.'}</div>
-        </section>
+        <div className="cw-split" ref={splitter} style={{ gridTemplateColumns: `minmax(0, ${split}fr) 8px minmax(0, ${100 - split}fr)` }}>
+          <section className="cw-source" aria-label="Source editor">
+            <div className="cw-languages" role="group" aria-label="Editor language">
+              {(target === 'root' ? ['js'] as const : ['html', 'css', 'js'] as const).map(t => <button key={t} aria-pressed={tab === t} onClick={() => setLanguage(t)}>{t.toUpperCase()}</button>)}
+            </div>
+            {tab === 'js' && snippet && <div className="cw-name">
+              <input aria-label="Snippet name" readOnly={locked} value={snippet.name} placeholder="Untitled script" onChange={e => editSnippet({ name: e.target.value })} />
+              <button onClick={() => saveLibrary([...saved, freshSnippet(snippet.name, snippet.source)])}><Bookmark />Save snippet</button>
+            </div>}
+            {tab === 'js' && !snippet ? <div className="cw-empty">
+              <Code2 size={28} /><h3>No JavaScript yet</h3><p>Add a script for this {target === 'root' ? 'page' : 'block'}, or start from a preset.</p>
+              <button onClick={() => insert()} disabled={locked}><Plus />Add snippet</button>
+            </div> : <div className="cw-editor"><Suspense fallback={<p>Loading editor…</p>}>
+              <SourceEditor key={`${target}:${tab}:${tab === 'js' ? snippet?.id : ''}:${locked}`} language={tab} readOnly={locked} value={tab === 'js' ? snippet?.source || '' : draft[tab]} onChange={value => tab === 'js' ? editSnippet({ source: value }) : update({ [tab]: value })} />
+            </Suspense></div>}
+            {tab === 'js' && <details className="cw-helpers"><summary>Script helpers</summary><p><code>root</code> is the selected block or page. Use <code>on(target, event, handler)</code> for listeners, <code>timeout(fn, ms)</code> and <code>interval(fn, ms)</code> for timers, and <code>cleanup(fn)</code> to release resources.</p></details>}
+          </section>
+          <div className="cw-divider" role="separator" aria-label="Editor width" aria-orientation="vertical" aria-valuenow={split} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
+            onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); }}
+            onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeAt(e.clientX); }}
+            onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); clampSplit(split + (e.key === 'ArrowLeft' ? -5 : 5)); } }} />
+          <section className="cw-preview" aria-label="Preview and console">
+            <div className="cw-preview-title"><Monitor /><h3>Preview</h3><span data-running={Boolean(run)}>{run ? 'Running snapshot' : 'Static preview'}</span></div>
+            <iframe key={run?.session || 'static'} ref={frame} title="Code preview" sandbox={run ? 'allow-scripts' : ''} srcDoc={run?.html ?? passiveHtml} />
+            <div className="cw-console-title"><Terminal /><h3>Console</h3><button onClick={() => setLogs([])} disabled={!logs.length}>Clear</button></div>
+            <div className="cw-console" role="log" aria-label="Script console">
+              {logs.length ? logs.map((line, i) => <div key={i} data-level={line.level}>[{line.name}] {line.level}: {line.message}</div>) : <span>Run to inspect script output.</span>}
+            </div>
+          </section>
+        </div>
       </div>
-      <footer className="px-3 py-2 border-t text-xs text-slate-500" role="status">{message || 'Drafts are kept while this workspace is open in the app. Apply to include them in project saves and exports.'}</footer>
+      <footer className="cw-status" role="status">
+        <span>{locked ? 'Locked' : dirty ? 'Unapplied draft' : 'Applied'}</span>
+        {notice || (dirty ? 'Apply to include these changes in saves and exports.' : '')}
+        {pendingTargets.length > 0 && <span>{pendingTargets.length} other {pendingTargets.length === 1 ? 'draft' : 'drafts'}</span>}
+      </footer>
     </div>
-  </div>;
+  </dialog>;
 }

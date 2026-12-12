@@ -4,7 +4,7 @@ import type {
   SeoMetadata,
   ThemeVariable,
 } from '../types/editor';
-import { codeStyles, withRuntime } from './codeWorkspace';
+import { codeMarkup, withRuntime } from './codeWorkspace';
 import {
   buildThemeCssRules,
   isContainerNodeType,
@@ -86,23 +86,19 @@ const buildNodeHtml = (
   ctx: HtmlBuildContext = { semanticHtml5: false, usedH1: false }
 ): string => {
   const node = nodes[id];
-  if (!node) return '';
+  if (!node || (id !== 'root' && node.hidden)) return '';
   const props = node.props || {};
   const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
   const hasOverrides =
     node.themeOverrides && Object.keys(node.themeOverrides).length > 0;
-  const hasCustomCss = Boolean(
-    node.customStyleCss && node.customStyleCss.trim().length > 0
-  );
   let attrStr = cleanClass ? ` class="${escapeXmlAttr(cleanClass)}"` : '';
-  {
-    attrStr += ` data-node-id="${escapeXmlAttr(id)}"`;
-  }
+  attrStr += ` data-node-id="${escapeXmlAttr(id)}"`;
   if (hasOverrides) {
     attrStr += ` data-theme-scope="${escapeXmlAttr(id)}"`;
   }
   if (node.htmlAttrs) {
     for (const [k, v] of Object.entries(node.htmlAttrs)) {
+      if (k.toLowerCase() === 'data-node-id') continue;
       if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(k) && typeof v === 'string') {
         attrStr += ` ${k}="${escapeXmlAttr(v)}"`;
       }
@@ -119,7 +115,7 @@ const buildNodeHtml = (
   }
 
   if (node.type === 'CodeBlock') {
-    return `${indent}<div${attrStr}><style>${codeStyles(id, props.codeCss || '').replace(/<\/style/gi, '<\\/style')}</style>${props.codeHtml || ''}</div>\n`;
+    return `${indent}<div${attrStr}>${codeMarkup(id, props)}</div>\n`;
   }
   if (isContainerNodeType(node.type)) {
     const tag = ctx.semanticHtml5 ? resolveSemanticContainerTag(node, id) : 'div';

@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyCode } from './utils/codeWorkspace';
-const CodeWorkspace = lazy(() => import('./components/CodeWorkspace'));
+import { applyCode, hasCode } from './utils/codeWorkspace';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { AutoSaveToast } from './components/AutoSaveToast';
@@ -233,6 +232,8 @@ import {
   toggleNodeLockInTree,
 } from './utils/alignAndLock';
 
+const CodeWorkspace = lazy(() => import('./components/CodeWorkspace'));
+
 function loadInitialHistory(): HistoryState {
   const saved = readStoredJson<NodesMap | null>(STORAGE_KEY, null, (parsed) =>
     parsed && typeof parsed === 'object' && 'root' in parsed
@@ -370,6 +371,11 @@ export default function App() {
   const [showCode, setShowCode] = useState<boolean>(false);
   const [codeWorkspaceOpen, setCodeWorkspaceOpen] = useState(false);
   const [codeWorkspaceLoaded, setCodeWorkspaceLoaded] = useState(false);
+  const openCodeWorkspace = useCallback((blockId?: string) => {
+    if (blockId) setSelectedIds([blockId]);
+    setCodeWorkspaceLoaded(true);
+    setCodeWorkspaceOpen(true);
+  }, []);
   const [targetFramework, setTargetFramework] = useState<TargetFramework>(
     loadSavedTargetFramework
   );
@@ -738,21 +744,9 @@ export default function App() {
 
   const handleApplyImportedWebpage = useCallback(
     (result: WebpageImportResult, mode: 'append' | 'replace') => {
-      const baseNodes =
-        mode === 'replace'
-          ? {
-              root: {
-                ...nodes.root,
-                children: [],
-              },
-            }
-          : nodes;
-      const inserted = insertPageTemplateIntoTree(
-        baseNodes,
-        mode === 'replace' ? 'root' : selectedId,
-        result.blueprint
-      );
+      const inserted = applyPageTemplateToTree(nodes, selectedId, result.blueprint, mode);
       if (!inserted.createdId) return;
+      if (mode === 'replace') setCodeWorkspaceLoaded(false);
       commitNodes(inserted.nodes);
       setSelectedIds([inserted.createdId]);
       recordComponentHistory(inserted.nodes, inserted.createdId, 'added');
@@ -880,6 +874,7 @@ export default function App() {
         options
       );
       if (!result.createdId) return;
+      if (mode === 'replace') setCodeWorkspaceLoaded(false);
       commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
       recordComponentHistory(result.nodes, result.createdId, 'added');
@@ -910,6 +905,7 @@ export default function App() {
         { flattenChildrenOnReplace: false }
       );
       if (!inserted.createdId) return;
+      if (mode === 'replace') setCodeWorkspaceLoaded(false);
       commitNodes(inserted.nodes);
       setSelectedIds([inserted.createdId]);
       recordComponentHistory(inserted.nodes, inserted.createdId, 'added');
@@ -1573,7 +1569,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || codeWorkspaceOpen) return;
       if (
         (e.ctrlKey || e.metaKey) &&
         e.shiftKey &&
@@ -1686,6 +1682,7 @@ export default function App() {
     selectedIds,
     previewMode,
     showCode,
+    codeWorkspaceOpen,
     showShortcutsModal,
   ]);
 
@@ -1694,6 +1691,7 @@ export default function App() {
       triggerConfirmReset();
       return;
     }
+    setCodeWorkspaceLoaded(false);
     commitNodes(INITIAL_NODES);
     setSelectedIds(['root']);
     setMultiSelectMode(false);
@@ -1711,31 +1709,17 @@ export default function App() {
           ),
     [uiFramework, nodes, themeVars, seoMetadata, isJsxPrettier]
   );
-  const generatedHtml = useMemo(
-    () =>
-      uiFramework === 'bootstrap' && !Object.values(nodes).some((node) => node.sourceLibrary === 'tailwind')
-        ? buildBootstrapPlainHtmlDocument({
-            nodes,
-            bootstrapVersion,
-            themeVars,
-            sharedThemeCss,
-            seo: seoMetadata,
-          })
-        : generateHtmlExport(nodes, themeVars, seoMetadata, {
-            sharedThemeCss,
-            bootstrapVersion,
-            semanticHtml5: targetFramework === 'html5',
-          }),
-    [
-      uiFramework,
-      nodes,
-      themeVars,
-      seoMetadata,
-      sharedThemeCss,
-      bootstrapVersion,
-      targetFramework,
-    ]
-  );
+  const renderDocument = useCallback((tree: NodesMap, includeScripts = false) => {
+    const options = { nodes: tree, bootstrapVersion, themeVars, sharedThemeCss, seo: seoMetadata, includeScripts };
+    if (uiFramework === 'material') return buildConditionalPlainHtmlDocument(options);
+    if (uiFramework === 'bootstrap' && !Object.values(tree).some(node => node.sourceLibrary === 'tailwind')) {
+      return buildBootstrapPlainHtmlDocument(options);
+    }
+    return generateHtmlExport(tree, themeVars, seoMetadata, {
+      sharedThemeCss, bootstrapVersion, includeScripts, semanticHtml5: targetFramework === 'html5',
+    });
+  }, [uiFramework, themeVars, seoMetadata, sharedThemeCss, bootstrapVersion, targetFramework]);
+  const generatedHtml = useMemo(() => renderDocument(nodes, true), [nodes, renderDocument]);
   const generatedSvg = useMemo(
     () => generateStaticSvgExport(nodes, themeVars, seoMetadata),
     [nodes, themeVars, seoMetadata]
@@ -1770,15 +1754,8 @@ export default function App() {
     [nodes]
   );
   const plainHtmlPreviewDoc = useMemo(
-    () =>
-      uiFramework !== 'material' ? generatedHtml : buildConditionalPlainHtmlDocument({
-        nodes,
-        themeVars,
-        sharedThemeCss,
-        seo: seoMetadata,
-        bootstrapVersion,
-      }),
-    [nodes, themeVars, sharedThemeCss, seoMetadata, bootstrapVersion, generatedHtml, uiFramework]
+    () => hasCode(nodes) ? renderDocument(nodes) : generatedHtml,
+    [nodes, renderDocument, generatedHtml]
   );
 
   const handleCopyCode = useCallback(
@@ -1929,6 +1906,8 @@ export default function App() {
   }, [activeProject, handleSaveProject]);
 
   const handleOpenProject = useCallback((project: SavedProjectRecord) => {
+    setCodeWorkspaceOpen(false);
+    setCodeWorkspaceLoaded(false);
     const clonedNodes = JSON.parse(JSON.stringify(project.nodes)) as NodesMap;
     setHistory({ past: [], present: clonedNodes, future: [] });
     setThemeVars(JSON.parse(JSON.stringify(project.themeVars)));
@@ -2169,7 +2148,21 @@ export default function App() {
 
   return (
     <DndProvider backend={HTML5Backend}>
-      {codeWorkspaceLoaded && <Suspense fallback={null}><CodeWorkspace nodes={nodes} selectedId={selectedId} open={codeWorkspaceOpen} onClose={() => setCodeWorkspaceOpen(false)} onApply={(id, draft) => commitNodes(current => applyCode(current, id, draft))} onAddBlock={() => handleAddNode('CodeBlock')} /></Suspense>}
+      {codeWorkspaceLoaded && (
+        <Suspense fallback={<div role="status" className="fixed inset-0 z-[100] grid place-items-center bg-white/90">Loading editor…</div>}>
+          <CodeWorkspace
+            nodes={nodes}
+            selectedId={selectedId}
+            open={codeWorkspaceOpen}
+            onClose={() => setCodeWorkspaceOpen(false)}
+            onApply={(id, draft) => commitNodes(current =>
+              isNodeLockedInTree(current, id) ? current : applyCode(current, id, draft)
+            )}
+            onAddBlock={() => handleAddNode('CodeBlock')}
+            renderPreview={renderDocument}
+          />
+        </Suspense>
+      )}
       {themeCssRules && <style id="editor-theme-vars">{themeCssRules}</style>}
       {canvasFrameworkScopedCss && (
         <style id="editor-canvas-framework-css">
@@ -2293,7 +2286,7 @@ export default function App() {
             }}
             showCode={showCode}
             onToggleShowCode={() => setShowCode((s) => !s)}
-            onOpenCodeWorkspace={() => { setCodeWorkspaceLoaded(true); setCodeWorkspaceOpen(true); }}
+            onOpenCodeWorkspace={() => openCodeWorkspace()}
             nodes={nodes}
             layerSearchQuery={layerSearchQuery}
             onChangeLayerSearchQuery={setLayerSearchQuery}
@@ -2455,7 +2448,7 @@ export default function App() {
                     data-testid="bootstrap-page-preview-iframe"
                     srcDoc={plainHtmlPreviewDoc}
                     className="w-full h-full min-h-[540px] border-0 bg-white"
-                    sandbox="allow-scripts"
+                    sandbox={hasCode(nodes) ? '' : 'allow-scripts'}
                   />
                 </div>
               ) : previewMode && previewRuntimeMode === 'mui-react-preview' ? (
@@ -2499,6 +2492,7 @@ export default function App() {
                     onSmartGuidesChange={setActiveSmartGuides}
                     onResizeNode={handleResizeNode}
                     onCommitInlineEdit={handleCommitInlineEdit}
+                    onEditCode={openCodeWorkspace}
                   />
                   {!previewMode && (
                     <SmartGuidesOverlay state={activeSmartGuides} />

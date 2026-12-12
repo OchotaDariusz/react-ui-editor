@@ -9,6 +9,7 @@ import { buildThemeCssRules, isContainerNodeType } from './editorLogic';
 import { buildElementCustomStyleCssRules } from './cssEditor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { escapeHtmlAttr, escapeHtmlText } from './escaping';
+import { codeMarkup, withRuntime } from './codeWorkspace';
 
 export const BOOTSTRAP_VERSION_STORAGE_KEY =
   'react_ui_editor_bootstrap_version_v1';
@@ -858,6 +859,7 @@ function renderPreviewNodeHtml(nodes: NodesMap, id: string, indent = '    '): st
   }
   if (node.htmlAttrs) {
     for (const [k, v] of Object.entries(node.htmlAttrs)) {
+      if (k.toLowerCase() === 'data-node-id') continue;
       if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(k) && typeof v === 'string') {
         attrStr += ` ${k}="${escapeHtmlAttr(v)}"`;
       }
@@ -872,6 +874,9 @@ function renderPreviewNodeHtml(nodes: NodesMap, id: string, indent = '    '): st
     )}"`;
   }
 
+  if (node.type === 'CodeBlock') {
+    return `${indent}<div${attrStr}>${codeMarkup(id, props)}</div>\n`;
+  }
   if (isContainerNodeType(node.type)) {
     const inner = node.children
       .map((childId) => renderPreviewNodeHtml(nodes, childId, indent + '  '))
@@ -908,6 +913,7 @@ export function buildBootstrapPlainHtmlDocument(params: {
   bootstrapVersion: BootstrapVersion;
   seo?: SeoMetadata;
   snippetHtmlOverride?: string;
+  includeScripts?: boolean;
 }): string {
   const {
     nodes,
@@ -940,7 +946,7 @@ export function buildBootstrapPlainHtmlDocument(params: {
     ? `  <div class="p-3">\n${snippetHtmlOverride}\n  </div>\n`
     : renderPreviewNodeHtml(nodes, 'root', '  ');
 
-  return `<!DOCTYPE html>
+  const documentHtml = `<!DOCTYPE html>
 <html lang="pl">
 <head>
   <meta charset="UTF-8" />
@@ -952,4 +958,5 @@ ${combinedCss ? `  <style>\n${combinedCss}\n  </style>\n` : ''}</head>
 ${bodyContent}${scriptTags}
 </body>
 </html>`;
+  return params.includeScripts ? withRuntime(documentHtml, nodes) : documentHtml;
 }

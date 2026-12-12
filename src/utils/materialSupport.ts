@@ -12,6 +12,8 @@ import { buildThemeCssRules, isContainerNodeType } from './editorLogic';
 import { buildElementCustomStyleCssRules } from './cssEditor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { getBootstrapAssets } from './bootstrapSupport';
+import { codeMarkup, reactCodeEffect, scriptJson, withRuntime } from './codeWorkspace';
+import { formatHtmlAttrsForJsx } from './elementMetadata';
 import {
   escapeHtmlAttr as escapeAttr,
   escapeHtmlText as escapeText,
@@ -1046,6 +1048,7 @@ function renderMaterialOrPlainNodeHtml(
     }
     if (node.htmlAttrs) {
       for (const [k, v] of Object.entries(node.htmlAttrs)) {
+        if (k.toLowerCase() === 'data-node-id') continue;
         if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(k)) {
           attrs += ` ${k}="${escapeAttr(v)}"`;
         }
@@ -1065,6 +1068,7 @@ function renderMaterialOrPlainNodeHtml(
   }
   if (node.htmlAttrs) {
     for (const [k, v] of Object.entries(node.htmlAttrs)) {
+      if (k.toLowerCase() === 'data-node-id') continue;
       if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(k)) {
         attrStr += ` ${k}="${escapeAttr(v)}"`;
       }
@@ -1079,6 +1083,9 @@ function renderMaterialOrPlainNodeHtml(
     )}"`;
   }
 
+  if (node.type === 'CodeBlock') {
+    return `${indent}<div${attrStr}>${codeMarkup(id, props)}</div>\n`;
+  }
   if (isContainerNodeType(node.type)) {
     const inner = node.children
       .map((childId) => renderMaterialOrPlainNodeHtml(nodes, childId, indent + '  '))
@@ -1126,6 +1133,7 @@ export function buildConditionalPlainHtmlDocument(params: {
   forceMd2Assets?: boolean;
   forceMd3Modules?: string[];
   snippetHtmlOverride?: string;
+  includeScripts?: boolean;
 }): string {
   const {
     nodes,
@@ -1213,7 +1221,7 @@ export function buildConditionalPlainHtmlDocument(params: {
     : renderMaterialOrPlainNodeHtml(nodes, 'root', '  ');
 
   const title = seo?.title?.trim() || 'Plain HTML Preview';
-  return `<!DOCTYPE html>
+  const documentHtml = `<!DOCTYPE html>
 <html lang="pl">
 <head>
   <meta charset="UTF-8" />
@@ -1226,6 +1234,7 @@ ${combinedCss ? `  <style>\n${combinedCss}\n  </style>` : ''}
 ${bodyHtml}${bodyScripts.join('\n')}
 </body>
 </html>`;
+  return params.includeScripts ? withRuntime(documentHtml, nodes) : documentHtml;
 }
 
 export function generateMuiReactJsxExport(
@@ -1234,6 +1243,7 @@ export function generateMuiReactJsxExport(
   pretty = true
 ): string {
   const usedMuiImports = new Set<string>(['Box', 'ThemeProvider', 'createTheme']);
+  const codeEffect = reactCodeEffect(nodes);
   for (const node of Object.values(nodes)) {
     const tag = node.materialMeta?.componentTag;
     if (!tag) continue;
@@ -1260,6 +1270,12 @@ export function generateMuiReactJsxExport(
     const indent = '  '.repeat(depth);
     const meta = node.materialMeta;
     const tag = meta?.componentTag;
+    const rootRef = id === 'root' && codeEffect ? ' ref={codeRoot}' : '';
+    const attrs = ` data-node-id="${escapeAttr(id)}"${rootRef}${formatHtmlAttrsForJsx(node.htmlAttrs)}`;
+    const classAttr = node.props.className ? ` className="${escapeAttr(node.props.className)}"` : '';
+    if (node.type === 'CodeBlock') {
+      return `${indent}<div${classAttr}${attrs} dangerouslySetInnerHTML={{ __html: ${scriptJson(codeMarkup(id, node.props))} }} />`;
+    }
 
     const sxParts: string[] = [];
     if (meta?.slotOverrides) {
@@ -1267,7 +1283,7 @@ export function generateMuiReactJsxExport(
         sxParts.push(`'& ${selector}': ${rule}`);
       }
     }
-    const sxAttr = sxParts.length > 0 ? ` sx={{ ${sxParts.join(', ')} }}` : '';
+    const sxAttr = attrs + (sxParts.length > 0 ? ` sx={{ ${sxParts.join(', ')} }}` : '');
 
     if (tag === 'Button') {
       const variant = meta?.muiProps?.variant || 'contained';
@@ -1315,18 +1331,12 @@ export function generateMuiReactJsxExport(
     }
 
     if (isContainerNodeType(node.type)) {
-      const clsAttr = node.props?.className
-        ? ` className="${node.props.className}"`
-        : '';
       return childrenCode
-        ? `${indent}<Box${clsAttr}>\n${childrenCode}\n${indent}</Box>`
-        : `${indent}<Box${clsAttr} />`;
+        ? `${indent}<Box${classAttr}${attrs}>\n${childrenCode}\n${indent}</Box>`
+        : `${indent}<Box${classAttr}${attrs} />`;
     }
 
-    const clsAttr = node.props?.className
-      ? ` className="${node.props.className}"`
-      : '';
-    return `${indent}<Box${clsAttr}>${escapeText(node.content || '')}</Box>`;
+    return `${indent}<Box${classAttr}${attrs}>${escapeText(node.content || '')}</Box>`;
   };
 
   const importList = Array.from(usedMuiImports).sort().join(', ');
@@ -1343,7 +1353,7 @@ const muiTheme = createTheme({
 });
 
 export function GeneratedMuiPage() {
-  return (
+${codeEffect}  return (
     <ThemeProvider theme={muiTheme}>
 ${treeCode}
     </ThemeProvider>
@@ -1351,8 +1361,5 @@ ${treeCode}
 }
 `;
 
-  if (!pretty) {
-    return code.replace(/\n\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
-  }
-  return code;
+  return pretty ? code : code.replace(/\n\s*/g, ' ').trim();
 }

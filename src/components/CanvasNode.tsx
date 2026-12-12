@@ -18,6 +18,7 @@ import {
 } from '../types/editor';
 import { getLucideIcon } from '../constants/lucideIcons';
 import { MaterialMuiNodeView } from './MaterialNodeRenderer';
+import { CodeBlockPreview } from './CodeBlockPreview';
 import {
   isContainerNodeType,
   isDescendantOrSelf,
@@ -99,6 +100,7 @@ interface CanvasNodeProps {
     commit: boolean
   ) => void;
   onCommitInlineEdit?: (nodeId: string, nextContent: string) => void;
+  onEditCode?: (nodeId: string) => void;
 }
 
 function toViewportRelativeBox(
@@ -224,6 +226,7 @@ export const CanvasNode = memo(function CanvasNode({
   onSmartGuidesChange,
   onResizeNode,
   onCommitInlineEdit,
+  onEditCode,
 }: CanvasNodeProps) {
   const node = nodes[id];
   const parentNode = node?.parentId ? nodes[node.parentId] : undefined;
@@ -931,6 +934,7 @@ export const CanvasNode = memo(function CanvasNode({
       onSmartGuidesChange={onSmartGuidesChange}
       onResizeNode={onResizeNode}
       onCommitInlineEdit={onCommitInlineEdit}
+      onEditCode={onEditCode}
     />
   ));
 
@@ -1007,11 +1011,30 @@ export const CanvasNode = memo(function CanvasNode({
 
   switch (node.type) {
     case 'CodeBlock':
-      return <div ref={attachRef} {...dndDataProps} className={`${baseClassName} relative`} onClick={handleClick}>
-        {dragHandle}{resizeHandles}
-        {!previewMode && <div className="text-[10px] bg-slate-900 text-white px-2 py-1">HTML / CSS / JS · Open Code & scripts to edit</div>}
-        <iframe title={`${node.name} static preview`} sandbox="" tabIndex={-1} srcDoc={`<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}${(node.props.codeCss || '').replace(/<\/style/gi, '<\\/style')}</style></head><body>${node.props.codeHtml || ''}</body></html>`} className="w-full min-h-[180px] border-0 pointer-events-none" />
-      </div>;
+      return (
+        <div
+          ref={attachRef}
+          {...dndDataProps}
+          className={`${baseClassName} relative`}
+          onClick={handleClick}
+          onDoubleClick={() => {
+            if (!previewMode && !isLocked) onEditCode?.(id);
+          }}
+        >
+          <CodeBlockPreview node={node} />
+          {dragHandle}
+          {resizeHandles}
+          {isSelected && onEditCode && (
+            <button
+              type="button"
+              className="absolute right-2 top-2 rounded bg-slate-900 px-2 py-1 text-xs text-white shadow hover:bg-blue-600"
+              onClick={event => { event.stopPropagation(); onEditCode(id); }}
+            >
+              Edit code
+            </button>
+          )}
+        </div>
+      );
     case 'Container':
     case 'Grid':
       return (
