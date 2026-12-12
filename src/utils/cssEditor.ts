@@ -858,6 +858,15 @@ export function setNodeCustomStyleCssInTree(
   if (!target) return nodes;
 
   const normalized = customStyleCss;
+  if (target.customStyleCss === undefined && target.htmlAttrs?.style !== undefined) {
+    if (target.htmlAttrs.style === normalized) return nodes;
+    const htmlAttrs = { ...target.htmlAttrs };
+    if (normalized.trim()) htmlAttrs.style = normalized;
+    else delete htmlAttrs.style;
+    const node: NodesMap[string] = { ...target, htmlAttrs };
+    if (!Object.keys(htmlAttrs).length) delete node.htmlAttrs;
+    return { ...nodes, [nodeId]: node };
+  }
   if ((target.customStyleCss || '') === normalized) {
     return nodes;
   }

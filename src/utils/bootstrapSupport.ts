@@ -9,6 +9,8 @@ import { buildThemeCssRules, isContainerNodeType } from './editorLogic';
 import { buildElementCustomStyleCssRules } from './cssEditor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { escapeHtmlAttr, escapeHtmlText } from './escaping';
+import { codeMarkup, withRuntime } from './codeWorkspace';
+import { containerTag, defaultTypeAttr, formatNodeHtmlAttrs, headingTag, pageCssRules, textTag } from './pageRendering';
 
 export const BOOTSTRAP_VERSION_STORAGE_KEY =
   'react_ui_editor_bootstrap_version_v1';
@@ -856,44 +858,31 @@ function renderPreviewNodeHtml(nodes: NodesMap, id: string, indent = '    '): st
   if (node.themeOverrides && Object.keys(node.themeOverrides).length > 0) {
     attrStr += ` data-theme-scope="${escapeHtmlAttr(id)}"`;
   }
-  if (node.htmlAttrs) {
-    for (const [k, v] of Object.entries(node.htmlAttrs)) {
-      if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(k) && typeof v === 'string') {
-        attrStr += ` ${k}="${escapeHtmlAttr(v)}"`;
-      }
-    }
+  attrStr += formatNodeHtmlAttrs(node);
+  if (node.type === 'CodeBlock') {
+    return `${indent}<div${attrStr}>${codeMarkup(id, props)}</div>\n`;
   }
-  if (node.type === 'Input' && props.placeholder) {
-    attrStr += ` placeholder="${escapeHtmlAttr(props.placeholder)}"`;
-  }
-  if (node.type === 'Image' && props.src) {
-    attrStr += ` src="${escapeHtmlAttr(props.src)}" alt="${escapeHtmlAttr(
-      node.name || 'image'
-    )}"`;
-  }
-
   if (isContainerNodeType(node.type)) {
     const inner = node.children
       .map((childId) => renderPreviewNodeHtml(nodes, childId, indent + '  '))
       .join('');
-    return `${indent}<div${attrStr}>\n${inner}${indent}</div>\n`;
+    const tag = containerTag(node);
+    return `${indent}<${tag}${attrStr}>\n${inner}${indent}</${tag}>\n`;
   }
-  if (node.type === 'Heading') {
-    return `${indent}<h2${attrStr}>${escapeHtmlText(node.content || '')}</h2>\n`;
-  }
-  if (node.type === 'Text') {
-    return `${indent}<p${attrStr}>${escapeHtmlText(node.content || '')}</p>\n`;
+  if (node.type === 'Heading' || node.type === 'Text') {
+    const tag = node.type === 'Heading' ? headingTag(node) : textTag(node);
+    return `${indent}<${tag}${attrStr}>${escapeHtmlText(node.content || '')}</${tag}>\n`;
   }
   if (node.type === 'Badge') {
     return `${indent}<span${attrStr}>${escapeHtmlText(node.content || '')}</span>\n`;
   }
   if (node.type === 'Button') {
-    return `${indent}<button type="button"${attrStr}>${escapeHtmlText(
+    return `${indent}<button${defaultTypeAttr(node)}${attrStr}>${escapeHtmlText(
       node.content || ''
     )}</button>\n`;
   }
   if (node.type === 'Input') {
-    return `${indent}<input type="text"${attrStr} />\n`;
+    return `${indent}<input${defaultTypeAttr(node)}${attrStr} />\n`;
   }
   if (node.type === 'Image') {
     return `${indent}<img${attrStr} />\n`;
@@ -908,6 +897,7 @@ export function buildBootstrapPlainHtmlDocument(params: {
   bootstrapVersion: BootstrapVersion;
   seo?: SeoMetadata;
   snippetHtmlOverride?: string;
+  includeScripts?: boolean;
 }): string {
   const {
     nodes,
@@ -924,6 +914,7 @@ export function buildBootstrapPlainHtmlDocument(params: {
     buildThemeCssRules(themeVars),
     buildScopedThemeOverrideCssRules(nodes, 'data-theme-scope'),
     sharedThemeCss.trim(),
+    pageCssRules(nodes),
     buildElementCustomStyleCssRules(nodes),
   ]
     .filter(Boolean)
@@ -940,7 +931,7 @@ export function buildBootstrapPlainHtmlDocument(params: {
     ? `  <div class="p-3">\n${snippetHtmlOverride}\n  </div>\n`
     : renderPreviewNodeHtml(nodes, 'root', '  ');
 
-  return `<!DOCTYPE html>
+  const documentHtml = `<!DOCTYPE html>
 <html lang="pl">
 <head>
   <meta charset="UTF-8" />
@@ -952,4 +943,5 @@ ${combinedCss ? `  <style>\n${combinedCss}\n  </style>\n` : ''}</head>
 ${bodyContent}${scriptTags}
 </body>
 </html>`;
+  return params.includeScripts ? withRuntime(documentHtml, nodes) : documentHtml;
 }

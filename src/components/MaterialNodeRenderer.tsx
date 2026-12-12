@@ -19,6 +19,9 @@ import AddIcon from '@mui/icons-material/Add';
 import RemoveIcon from '@mui/icons-material/Remove';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import type { EditorNode, NodesMap, ThemeVariable } from '../types/editor';
+import { CodeBlockPreview } from './CodeBlockPreview';
+import { containerTag, textTag, headingTag } from '../utils/pageRendering';
+import { getSafeDomMetadataAttrs, inlineReactStyle } from '../utils/elementMetadata';
 
 interface MaterialMuiNodeViewProps {
   node: EditorNode;
@@ -327,79 +330,49 @@ export function MuiReactPagePreview({ nodes, themeVars }: MuiReactPagePreviewPro
     const node = nodes[id];
     if (!node || (id !== 'root' && node.hidden)) return null;
 
-    const childElements = (node.children || []).map((cid) => renderTree(cid));
+    const childElements = node.children.map(renderTree);
+    const attrs = {
+      ...getSafeDomMetadataAttrs(node.htmlAttrs),
+      'data-node-id': id,
+      className: node.props.className,
+      style: inlineReactStyle(node.htmlAttrs?.style),
+    };
 
+    if (node.type === 'CodeBlock') {
+      return (
+        <div key={id} {...attrs} className={`relative ${attrs.className || ''}`}>
+          <CodeBlockPreview node={node} />
+        </div>
+      );
+    }
     if (node.sourceLibrary === 'mui-v9' && node.materialMeta?.componentTag) {
       return (
-        <div key={id} data-node-id={id}>
+        <div key={id} {...attrs}>
           <MaterialMuiNodeView node={node} themeVars={themeVars}>
             {childElements}
           </MaterialMuiNodeView>
         </div>
       );
     }
-
-    if (node.children && node.children.length > 0) {
+    if (node.type === 'Container' || node.type === 'Grid') {
+      const Container = containerTag(node);
       return (
-        <div key={id} data-node-id={id} className={node.props?.className || ''}>
+        <Container key={id} {...attrs} onSubmit={event => event.preventDefault()}>
           {childElements}
-        </div>
-      );
-    }
-
-    if (node.type === 'Heading') {
-      return (
-        <h2 key={id} data-node-id={id} className={node.props?.className || ''}>
-          {node.content}
-        </h2>
+        </Container>
       );
     }
     if (node.type === 'Button') {
-      return (
-        <button
-          key={id}
-          type="button"
-          data-node-id={id}
-          className={node.props?.className || ''}
-        >
-          {node.content}
-        </button>
-      );
-    }
-    if (node.type === 'Badge') {
-      return (
-        <span key={id} data-node-id={id} className={node.props?.className || ''}>
-          {node.content}
-        </span>
-      );
+      return <button key={id} {...attrs} type="button">{node.content}</button>;
     }
     if (node.type === 'Input') {
-      return (
-        <input
-          key={id}
-          type="text"
-          data-node-id={id}
-          placeholder={node.props?.placeholder || ''}
-          className={node.props?.className || ''}
-        />
-      );
+      return <input key={id} {...attrs} type={node.htmlAttrs?.type || 'text'} placeholder={node.props.placeholder} />;
     }
-    if (node.type === 'Image' && node.props?.src) {
-      return (
-        <img
-          key={id}
-          data-node-id={id}
-          src={node.props.src}
-          alt={node.name || 'image'}
-          className={node.props?.className || ''}
-        />
-      );
+    if (node.type === 'Image') {
+      return <img key={id} {...attrs} src={node.props.src} alt={node.htmlAttrs?.alt ?? node.name} />;
     }
-    return (
-      <p key={id} data-node-id={id} className={node.props?.className || ''}>
-        {node.content}
-      </p>
-    );
+    const Tag = node.type === 'Heading' ? headingTag(node) : node.type === 'Badge' ? 'span' : textTag(node);
+    return <Tag key={id} {...attrs}>{node.content}</Tag>;
   };
 
   return (

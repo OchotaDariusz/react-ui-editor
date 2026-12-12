@@ -18,6 +18,7 @@ import {
 } from '../types/editor';
 import { getLucideIcon } from '../constants/lucideIcons';
 import { MaterialMuiNodeView } from './MaterialNodeRenderer';
+import { CodeBlockPreview } from './CodeBlockPreview';
 import {
   isContainerNodeType,
   isDescendantOrSelf,
@@ -39,9 +40,11 @@ import {
   type RectBox,
   type ResizeHandleDirection,
 } from '../utils/smartGuides';
-import { getSafeDomMetadataAttrs } from '../utils/elementMetadata';
+import { getSafeDomMetadataAttrs, inlineReactStyle } from '../utils/elementMetadata';
+import { containerTag, headingTag, textTag } from '../utils/pageRendering';
 import { isNodeLockedInTree } from '../utils/alignAndLock';
 import { canInlineEditNode } from '../utils/studioEnhancements';
+import { canvasClassName } from '../utils/responsiveCanvas';
 
 interface DragItem {
   id?: string;
@@ -98,6 +101,7 @@ interface CanvasNodeProps {
     commit: boolean
   ) => void;
   onCommitInlineEdit?: (nodeId: string, nextContent: string) => void;
+  onEditCode?: (nodeId: string) => void;
 }
 
 function toViewportRelativeBox(
@@ -223,6 +227,7 @@ export const CanvasNode = memo(function CanvasNode({
   onSmartGuidesChange,
   onResizeNode,
   onCommitInlineEdit,
+  onEditCode,
 }: CanvasNodeProps) {
   const node = nodes[id];
   const parentNode = node?.parentId ? nodes[node.parentId] : undefined;
@@ -618,10 +623,11 @@ export const CanvasNode = memo(function CanvasNode({
         : 'outline-1 outline-dashed outline-indigo-400/75 -outline-offset-1'
       : '';
   const baseClassName =
-    `${node.props.className || ''} ${rootFillClass} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim();
+    `${canvasClassName(node.props.className)} ${rootFillClass} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim();
 
   const dndDataProps = {
     ...getSafeDomMetadataAttrs(node.htmlAttrs),
+    style: inlineReactStyle(node.htmlAttrs?.style),
     'data-node-id': id,
     'data-node-type': node.type,
     'data-selected': isSelected ? 'true' : undefined,
@@ -930,6 +936,7 @@ export const CanvasNode = memo(function CanvasNode({
       onSmartGuidesChange={onSmartGuidesChange}
       onResizeNode={onResizeNode}
       onCommitInlineEdit={onCommitInlineEdit}
+      onEditCode={onEditCode}
     />
   ));
 
@@ -1005,11 +1012,40 @@ export const CanvasNode = memo(function CanvasNode({
   }
 
   switch (node.type) {
-    case 'Container':
-    case 'Grid':
+    case 'CodeBlock':
       return (
         <div
           ref={attachRef}
+          {...dndDataProps}
+          className={`${baseClassName} relative`}
+          onClick={handleClick}
+          onDoubleClick={() => {
+            if (!previewMode && !isLocked) onEditCode?.(id);
+          }}
+        >
+          <CodeBlockPreview node={node} />
+          {dragHandle}
+          {resizeHandles}
+          {isSelected && onEditCode && (
+            <button
+              type="button"
+              className="absolute right-2 top-2 rounded bg-slate-900 px-2 py-1 text-xs text-white shadow hover:bg-blue-600"
+              onClick={event => { event.stopPropagation(); onEditCode(id); }}
+            >
+              Edit code
+            </button>
+          )}
+        </div>
+      );
+    case 'Container':
+    case 'Grid': {
+      const Container = containerTag(node);
+      const expandable = Container === 'details' || Container === 'dialog';
+      return (
+        <Container
+          ref={attachRef}
+          open={expandable ? (!previewMode || node.htmlAttrs?.open !== undefined) : undefined}
+          onSubmit={event => event.preventDefault()}
           {...dndDataProps}
           className={baseClassName}
           onClick={handleClick}
@@ -1055,48 +1091,33 @@ export const CanvasNode = memo(function CanvasNode({
             </span>
           )}
           {renderedChildNodes}
-        </div>
+        </Container>
       );
+    }
     case 'Heading':
+    case 'Text': {
+      const Tag = node.type === 'Heading' ? headingTag(node) : textTag(node);
       return (
-        <h2
+        <Tag
           ref={attachRef}
           {...dndDataProps}
           data-inline-editing={isInlineEditing ? 'true' : undefined}
-          title={
-            !previewMode && !isLocked
-              ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
-              : undefined
-          }
+          title={node.htmlAttrs?.title ?? (!previewMode && !isLocked
+            ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
+            : undefined)}
           className={baseClassName}
-          onClick={handleClick}
+          onClick={event => {
+            if (Tag === 'a' || Tag === 'label' || (!previewMode && Tag === 'summary')) event.preventDefault();
+            handleClick(event);
+          }}
           onDoubleClick={handleDoubleClickInline}
         >
           {dragHandle}
           {resizeHandles}
           {isInlineEditing ? inlineEditOverlay : node.content}
-        </h2>
+        </Tag>
       );
-    case 'Text':
-      return (
-        <p
-          ref={attachRef}
-          {...dndDataProps}
-          data-inline-editing={isInlineEditing ? 'true' : undefined}
-          title={
-            !previewMode && !isLocked
-              ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
-              : undefined
-          }
-          className={baseClassName}
-          onClick={handleClick}
-          onDoubleClick={handleDoubleClickInline}
-        >
-          {dragHandle}
-          {resizeHandles}
-          {isInlineEditing ? inlineEditOverlay : node.content}
-        </p>
-      );
+    }
     case 'Badge': {
       const { widthToken, heightToken } = extractTailwindSizeTokens(
         node.props.className
@@ -1111,11 +1132,11 @@ export const CanvasNode = memo(function CanvasNode({
           ref={attachRef}
           {...dndDataProps}
           data-inline-editing={isInlineEditing ? 'true' : undefined}
-          title={
+          title={node.htmlAttrs?.title ?? (
             !previewMode && !isLocked
               ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
               : undefined
-          }
+          )}
           className={`${needsBlockDisplay ? 'inline-block ' : ''}${baseClassName}`.trim()}
           onClick={handleClick}
           onDoubleClick={handleDoubleClickInline}
@@ -1133,11 +1154,11 @@ export const CanvasNode = memo(function CanvasNode({
           type="button"
           {...dndDataProps}
           data-inline-editing={isInlineEditing ? 'true' : undefined}
-          title={
+          title={node.htmlAttrs?.title ?? (
             !previewMode && !isLocked
               ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
               : undefined
-          }
+          )}
           className={baseClassName}
           onClick={handleClick}
           onDoubleClick={handleDoubleClickInline}
@@ -1151,6 +1172,7 @@ export const CanvasNode = memo(function CanvasNode({
       if (previewMode) {
         return (
           <input
+            type={node.htmlAttrs?.type}
             ref={attachRef}
             {...dndDataProps}
             className={baseClassName}
@@ -1167,12 +1189,13 @@ export const CanvasNode = memo(function CanvasNode({
           ref={attachRef}
           {...dndDataProps}
           onClick={handleClick}
-          className={`${outerClassName} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
+          className={`${canvasClassName(outerClassName)} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
         >
           {dragHandle}
           {resizeHandles}
           <input
-            className={`${innerClassName} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
+            type={node.htmlAttrs?.type}
+            className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
             placeholder={node.props.placeholder}
             readOnly
           />
@@ -1208,7 +1231,7 @@ export const CanvasNode = memo(function CanvasNode({
             {...dndDataProps}
             className={baseClassName}
             src={node.props.src}
-            alt={node.name || 'Element graficzny'}
+            alt={node.htmlAttrs?.alt ?? (node.name || 'Element graficzny')}
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
           />
@@ -1222,14 +1245,14 @@ export const CanvasNode = memo(function CanvasNode({
           ref={attachRef}
           {...dndDataProps}
           onClick={handleClick}
-          className={`${outerClassName} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
+          className={`${canvasClassName(outerClassName)} relative ${hoverDragHandleClass} ${dragStateClass}`.trim()}
         >
           {dragHandle}
           {resizeHandles}
           <img
-            className={`${innerClassName} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
+            className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
             src={node.props.src}
-            alt={node.name || 'Element graficzny'}
+            alt={node.htmlAttrs?.alt ?? (node.name || 'Element graficzny')}
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
           />
@@ -1247,11 +1270,11 @@ export const CanvasNode = memo(function CanvasNode({
           {...dndDataProps}
           data-icon-name={node.props.iconName || 'Star'}
           onClick={handleClick}
-          className={`${wrapperClassName} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim()}
+          className={`${canvasClassName(wrapperClassName)} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim()}
         >
           {dragHandle}
           {resizeHandles}
-          <IconComponent className={iconClassName} aria-hidden="true" />
+          <IconComponent className={canvasClassName(iconClassName)} aria-hidden="true" />
         </span>
       );
     }

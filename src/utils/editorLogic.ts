@@ -24,6 +24,8 @@ import type {
 } from '../types/editor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { formatHtmlAttrsForJsx } from './elementMetadata';
+import { codeMarkup, hasCode, reactCodeEffect, scriptJson } from './codeWorkspace';
+import { containerTag, defaultTypeAttr, headingTag, nodeHtmlAttributes, pageStyleJsx, textTag } from './pageRendering';
 import {
   escapeHtmlAttr as escapeAttr,
   escapeHtmlText,
@@ -594,49 +596,49 @@ const buildNodeJSX = (
   nodes: NodesMap,
   id: string,
   indent = '    ',
-  pretty = true
+  pretty = true,
+  includeSelectors = hasCode(nodes) || Boolean(nodes.root?.props.pageCss),
+  rootRef = false
 ): string => {
   const node = nodes[id];
-  if (!node) return '';
+  if (!node || (id !== 'root' && node.hidden)) return '';
   const props = node.props || {};
   const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
   let propsStr = cleanClass ? ` className="${escapeAttr(cleanClass)}"` : '';
-  propsStr += formatHtmlAttrsForJsx(node.htmlAttrs);
-
-  if (node.type === 'Input' && props.placeholder) {
-    propsStr += ` placeholder="${escapeAttr(props.placeholder)}"`;
+  if (includeSelectors || node.customStyleCss?.trim() || (id === 'root' && node.props.pageCss)) {
+    propsStr += ` data-node-id="${escapeAttr(id)}"`;
   }
-  if (node.type === 'Image' && props.src) {
-    propsStr += ` src="${escapeAttr(props.src)}" alt="${escapeAttr(
-      node.name || 'image'
-    )}"`;
-  }
+  if (id === 'root' && includeSelectors && rootRef) propsStr += ' ref={codeRoot}';
+  propsStr += formatHtmlAttrsForJsx(nodeHtmlAttributes(node));
 
   const nl = pretty ? '\n' : '';
   const selfSpace = pretty ? ' ' : '';
   const safeContent = escapeJsxText(node.content || '');
 
+  if (node.type === 'CodeBlock') {
+    return `${indent}<div${propsStr} dangerouslySetInnerHTML={{ __html: ${scriptJson(codeMarkup(id, props))} }} />${nl}`;
+  }
+
   if (isContainerNodeType(node.type)) {
+    const tag = containerTag(node);
     if (node.children.length === 0) {
-      return `${indent}<div${propsStr}${selfSpace}/>${nl}`;
+      return `${indent}<${tag}${propsStr}${selfSpace}/>${nl}`;
     }
     const childIndent = pretty ? `${indent}  ` : '';
     const inner = node.children
-      .map((cId) => buildNodeJSX(nodes, cId, childIndent, pretty))
+      .map((cId) => buildNodeJSX(nodes, cId, childIndent, pretty, includeSelectors))
       .join('');
-    return `${indent}<div${propsStr}>${nl}${inner}${indent}</div>${nl}`;
+    return `${indent}<${tag}${propsStr}>${nl}${inner}${indent}</${tag}>${nl}`;
   }
-  if (node.type === 'Heading') {
-    return `${indent}<h2${propsStr}>${safeContent}</h2>${nl}`;
-  }
-  if (node.type === 'Text') {
-    return `${indent}<p${propsStr}>${safeContent}</p>${nl}`;
+  if (node.type === 'Heading' || node.type === 'Text') {
+    const tag = node.type === 'Heading' ? headingTag(node) : textTag(node);
+    return `${indent}<${tag}${propsStr}>${safeContent}</${tag}>${nl}`;
   }
   if (node.type === 'Badge') {
     return `${indent}<span${propsStr}>${safeContent}</span>${nl}`;
   }
   if (node.type === 'Button') {
-    return `${indent}<button type="button"${propsStr}>${safeContent}</button>${nl}`;
+    return `${indent}<button${defaultTypeAttr(node)}${propsStr}>${safeContent}</button>${nl}`;
   }
   if (node.type === 'Input') {
     return `${indent}<input${propsStr}${selfSpace}/>${nl}`;
@@ -672,6 +674,9 @@ export const generateReactJSX = (
   const cleanTitle = seo?.title?.trim();
   const cleanDesc = seo?.description?.trim();
   const cleanCanonical = seo?.canonicalUrl?.trim();
+  const codeEffect = reactCodeEffect(nodes);
+  const pageStyle = pageStyleJsx(nodes);
+  const includeSelectors = Boolean(pageStyle || codeEffect);
 
   if (formatMode === 'minified') {
     const iconImportMin =
@@ -679,6 +684,7 @@ export const generateReactJSX = (
         ? `import{${iconNames.join(',')}}from'lucide-react';`
         : '';
     const seoMinParts: string[] = [];
+    if (pageStyle) seoMinParts.push(pageStyle);
     if (cleanTitle) {
       seoMinParts.push(`<title>${escapeHtmlText(cleanTitle)}</title>`);
     }
@@ -692,12 +698,13 @@ export const generateReactJSX = (
         `<link rel="canonical" href="${escapeAttr(cleanCanonical)}"/>`
       );
     }
-    const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false);
+    const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false, includeSelectors, Boolean(codeEffect));
     const bodyMin =
       seoMinParts.length > 0
         ? `<>${seoMinParts.join('')}${rootMarkupMin}</>`
         : rootMarkupMin;
-    return `import React from'react';${iconImportMin}export default function GeneratedUI(){return(${bodyMin});}`;
+    const compactEffect = codeEffect.replace(/\n\s*/g, ' ');
+    return `import React from'react';${iconImportMin}export default function GeneratedUI(){${compactEffect}return(${bodyMin});}`;
   }
 
   const iconImport =
@@ -706,6 +713,7 @@ export const generateReactJSX = (
       : '';
 
   const seoLines: string[] = [];
+  if (pageStyle) seoLines.push(`      ${pageStyle}`);
 
   if (cleanTitle) {
     seoLines.push(`      <title>${escapeHtmlText(cleanTitle)}</title>`);
@@ -722,17 +730,19 @@ export const generateReactJSX = (
   }
 
   if (seoLines.length > 0) {
-    const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true);
-    return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n  return (\n    <>\n${seoLines.join(
+    const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true, includeSelectors, Boolean(codeEffect));
+    return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n${codeEffect}  return (\n    <>\n${seoLines.join(
       '\n'
     )}\n${rootMarkup}    </>\n  );\n}\n`;
   }
 
-  return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n  return (\n${buildNodeJSX(
+  return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n${codeEffect}  return (\n${buildNodeJSX(
     nodes,
     'root',
     '    ',
-    true
+    true,
+    includeSelectors,
+    Boolean(codeEffect)
   )}  );\n}\n`;
 };
 
@@ -1206,6 +1216,7 @@ export const removeTailwindTokenAt = (
 };
 
 const VALID_NODE_TYPES = new Set<NodeType>([
+  'CodeBlock',
   'Container',
   'Grid',
   'Heading',
@@ -1405,7 +1416,7 @@ export const splitIconClasses = (
 };
 
 export const ZOOM_LEVELS = [
-  0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5,
+  0.25, 0.33, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5,
 ] as const;
 
 export const DEFAULT_ZOOM = 1;
@@ -1414,18 +1425,15 @@ export const stepZoom = (
   currentZoom: number,
   direction: 'in' | 'out'
 ): number => {
-  const currentIdx = ZOOM_LEVELS.findIndex(
-    (z) => Math.abs(z - currentZoom) < 0.001
-  );
-  const safeIdx = currentIdx === -1 ? ZOOM_LEVELS.indexOf(1) : currentIdx;
-  const nextIdx =
-    direction === 'in'
-      ? Math.min(ZOOM_LEVELS.length - 1, safeIdx + 1)
-      : Math.max(0, safeIdx - 1);
-  return ZOOM_LEVELS[nextIdx];
+  return direction === 'in'
+    ? ZOOM_LEVELS.find((level) => level > currentZoom + 0.001) ?? ZOOM_LEVELS[ZOOM_LEVELS.length - 1]
+    : [...ZOOM_LEVELS].reverse().find((level) => level < currentZoom - 0.001) ?? ZOOM_LEVELS[0];
 };
 
 const ZOOM_SCALE_CLASSES: Record<number, string> = {
+  0.25: '[transform:scale(0.25)]',
+  0.33: '[transform:scale(0.33)]',
+  0.4: '[transform:scale(0.4)]',
   0.5: '[transform:scale(0.5)]',
   0.6: '[transform:scale(0.6)]',
   0.7: '[transform:scale(0.7)]',

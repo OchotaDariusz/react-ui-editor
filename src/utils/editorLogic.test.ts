@@ -683,7 +683,10 @@ test('stepZoom and getZoomScaleClass step within bounds and map to Tailwind tran
   assert.equal(stepZoom(1, 'in'), 1.1);
   assert.equal(stepZoom(1, 'out'), 0.9);
   assert.equal(stepZoom(1.5, 'in'), 1.5);
-  assert.equal(stepZoom(0.5, 'out'), 0.5);
+  assert.equal(stepZoom(0.5, 'out'), 0.4);
+  assert.equal(stepZoom(0.25, 'out'), 0.25);
+  assert.equal(stepZoom(0.57, 'in'), 0.6);
+  assert.equal(stepZoom(0.57, 'out'), 0.5);
 
   assert.equal(getZoomScaleClass(1), '[transform:scale(1)]');
   assert.equal(getZoomScaleClass(1.2), '[transform:scale(1.2)]');

@@ -49,6 +49,7 @@ const STYLE_GROUPS: VariantTokenGroup[] = [
 ];
 
 export const VARIANT_LIBRARY: Record<NodeType, VariantLibraryPreset[]> = {
+  CodeBlock: [],
   Button: [
     {
       id: 'primary',

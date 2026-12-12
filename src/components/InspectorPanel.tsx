@@ -34,6 +34,7 @@ import type {
   ThemeVarCategory,
   ThemeVariable,
   UiGraphicFramework,
+  ViewportMode,
 } from '../types/editor';
 import { INSPECTOR_TAB_STORAGE_KEY } from '../constants/editorDefaults';
 import { ICON_LIBRARY } from '../constants/lucideIcons';
@@ -49,6 +50,7 @@ import { ExportPreviewPanel } from './ExportPreviewPanel';
 import { GridLayoutPanel } from './GridLayoutPanel';
 import { KeyboardShortcutsPanel } from './KeyboardShortcutsPanel';
 import { NodeCommentsSection } from './NodeCommentsSection';
+import { ResponsiveStyleSection } from './ResponsiveStyleSection';
 import { SeoPreview } from './SeoPreview';
 import { SitemapGenerator } from './SitemapGenerator';
 import { SmartLayoutSection } from './SmartLayoutSection';
@@ -59,6 +61,8 @@ import { useTemporaryFlag } from '../hooks/useTemporaryFlag';
 import type { DesignLintIssue } from '../utils/designLint';
 import { readStoredString, writeStoredString } from '../utils/storage';
 import type { StyleClipboardPayload } from '../utils/studioEnhancements';
+import { isNodeLockedInTree } from '../utils/alignAndLock';
+import { detectNodeGraphicFramework } from '../utils/uiFrameworkEngine';
 import {
   ALIGN_ITEMS_CLASSES,
   BORDER_RADIUS_CLASSES,
@@ -162,6 +166,8 @@ interface InspectorPanelProps {
   onChangeUiFramework?: (framework: UiGraphicFramework) => void;
   onConvertCanvasToFramework?: (framework: UiGraphicFramework) => void;
   onConvertSelectedNodeToFramework?: (framework: UiGraphicFramework) => void;
+  responsiveViewport?: ViewportMode;
+  onChangeResponsiveViewport?: (viewport: ViewportMode) => void;
 }
 
 const INSPECTOR_TABS = [
@@ -394,6 +400,8 @@ export function InspectorPanel({
   onChangeUiFramework,
   onConvertCanvasToFramework,
   onConvertSelectedNodeToFramework,
+  responsiveViewport,
+  onChangeResponsiveViewport,
 }: InspectorPanelProps) {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>(() =>
     readStoredString<InspectorTab>(
@@ -688,6 +696,16 @@ export function InspectorPanel({
                 className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
               />
             </div>
+          )}
+
+          {!isMultiSelect && selectedNode && detectNodeGraphicFramework(selectedNode) === 'tailwind' && (
+            <ResponsiveStyleSection
+              className={classNameValue}
+              disabled={isNodeLockedInTree(nodes, selectedId)}
+              viewport={responsiveViewport}
+              onChangeViewport={onChangeResponsiveViewport}
+              onChange={(nextClassName) => onUpdateNode('className', nextClassName, true)}
+            />
           )}
 
           <VariantLibraryDropdown

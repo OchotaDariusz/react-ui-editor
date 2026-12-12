@@ -637,6 +637,11 @@ export const ELEMENT_TEMPLATES: Record<
   NodeType,
   Omit<EditorNode, 'id' | 'parentId'>
 > = {
+  CodeBlock: {
+    type: 'CodeBlock', name: 'Code block',
+    props: { className: 'w-full min-h-[180px]', codeHtml: '<section><h2>Your custom component</h2><button>Click me</button></section>', codeCss: 'section { padding: 24px; font-family: system-ui; }', codeSnippets: '[]' },
+    children: [],
+  },
   Container: {
     type: 'Container',
     name: 'Kontener',

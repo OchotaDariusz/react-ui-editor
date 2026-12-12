@@ -261,6 +261,7 @@ export function ResponsivePreview({
                       frameRefs.current[pane.id] = el;
                     }}
                     className={`rp-frame-${pane.id} min-h-[360px] flex flex-col bg-white`}
+                    style={{ containerType: 'inline-size', containerName: 'studio-canvas' }}
                   >
                     <CanvasNode
                       id="root"

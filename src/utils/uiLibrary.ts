@@ -1,4 +1,5 @@
 import type { NodeBlueprint, NodesMap } from '../types/editor';
+import { isNodeLockedInTree } from './alignAndLock';
 import {
   generateId,
   isContainerNodeType,
@@ -1138,7 +1139,7 @@ export const insertLibraryComponentAtSelection = (
 ): { nodes: NodesMap; createdId: string | null } => {
   const target = describeLibraryInsertTarget(prev, selectedId);
   const parent = prev[target.parentId];
-  if (!parent || !isContainerNodeType(parent.type)) {
+  if (!parent || !isContainerNodeType(parent.type) || isNodeLockedInTree(prev, target.parentId)) {
     return { nodes: prev, createdId: null };
   }
 

@@ -16,14 +16,16 @@ interface BlueprintThumbnailPreviewProps {
  * Uses non-interactive spans/divs for Button/Input so the preview is safely
  * nested inside the Library item <button> without invalid HTML nesting.
  */
-function BlueprintPreviewNode({
+export function BlueprintPreviewNode({
   node,
   nodeKey,
+  transformClassName,
 }: {
   node: NodeBlueprint;
   nodeKey: string;
+  transformClassName?: (className: string) => string;
 }) {
-  const cls = node.props.className || '';
+  const cls = transformClassName ? transformClassName(node.props.className || '') : node.props.className || '';
   const children = node.children || [];
 
   switch (node.type) {
@@ -36,6 +38,7 @@ function BlueprintPreviewNode({
               key={`${nodeKey}-${idx}`}
               node={child}
               nodeKey={`${nodeKey}-${idx}`}
+              transformClassName={transformClassName}
             />
           ))}
         </div>

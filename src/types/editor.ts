@@ -7,6 +7,7 @@ export type NodeType =
   | 'Badge'
   | 'Input'
   | 'Image'
+  | 'CodeBlock'
   | 'Icon';
 
 export interface NodeProps {
