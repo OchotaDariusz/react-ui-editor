@@ -5,6 +5,7 @@ import type {
   ThemeVariable,
 } from '../types/editor';
 import { codeMarkup, withRuntime } from './codeWorkspace';
+import { containerTag, defaultTypeAttr, formatNodeHtmlAttrs, headingTag, pageCssRules, textTag } from './pageRendering';
 import {
   buildThemeCssRules,
   isContainerNodeType,
@@ -96,29 +97,14 @@ const buildNodeHtml = (
   if (hasOverrides) {
     attrStr += ` data-theme-scope="${escapeXmlAttr(id)}"`;
   }
-  if (node.htmlAttrs) {
-    for (const [k, v] of Object.entries(node.htmlAttrs)) {
-      if (k.toLowerCase() === 'data-node-id') continue;
-      if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(k) && typeof v === 'string') {
-        attrStr += ` ${k}="${escapeXmlAttr(v)}"`;
-      }
-    }
-  }
-
-  if (node.type === 'Input' && props.placeholder) {
-    attrStr += ` placeholder="${escapeXmlAttr(props.placeholder)}"`;
-  }
-  if (node.type === 'Image' && props.src) {
-    attrStr += ` src="${escapeXmlAttr(props.src)}" alt="${escapeXmlAttr(
-      node.name || 'image'
-    )}"`;
-  }
-
+  attrStr += formatNodeHtmlAttrs(node);
   if (node.type === 'CodeBlock') {
     return `${indent}<div${attrStr}>${codeMarkup(id, props)}</div>\n`;
   }
   if (isContainerNodeType(node.type)) {
-    const tag = ctx.semanticHtml5 ? resolveSemanticContainerTag(node, id) : 'div';
+    const tag = ctx.semanticHtml5 && !node.props.htmlTag
+      ? resolveSemanticContainerTag(node, id)
+      : containerTag(node);
     if (node.children.length === 0) {
       return `${indent}<${tag}${attrStr}></${tag}>\n`;
     }
@@ -129,23 +115,24 @@ const buildNodeHtml = (
   }
 
   if (node.type === 'Heading') {
-    const headingTag =
-      ctx.semanticHtml5 && !ctx.usedH1 ? ((ctx.usedH1 = true), 'h1') : 'h2';
-    return `${indent}<${headingTag}${attrStr}>${escapeXmlText(node.content || '')}</${headingTag}>\n`;
+    const tag = ctx.semanticHtml5 && !ctx.usedH1 && !node.props.htmlTag ? 'h1' : headingTag(node);
+    if (tag === 'h1') ctx.usedH1 = true;
+    return `${indent}<${tag}${attrStr}>${escapeXmlText(node.content || '')}</${tag}>\n`;
   }
   if (node.type === 'Text') {
-    return `${indent}<p${attrStr}>${escapeXmlText(node.content || '')}</p>\n`;
+    const tag = textTag(node);
+    return `${indent}<${tag}${attrStr}>${escapeXmlText(node.content || '')}</${tag}>\n`;
   }
   if (node.type === 'Badge') {
     return `${indent}<span${attrStr}>${escapeXmlText(node.content || '')}</span>\n`;
   }
   if (node.type === 'Button') {
-    return `${indent}<button type="button"${attrStr}>${escapeXmlText(
+    return `${indent}<button${defaultTypeAttr(node)}${attrStr}>${escapeXmlText(
       node.content || ''
     )}</button>\n`;
   }
   if (node.type === 'Input') {
-    return `${indent}<input type="text"${attrStr} />\n`;
+    return `${indent}<input${defaultTypeAttr(node)}${attrStr} />\n`;
   }
   if (node.type === 'Image') {
     return `${indent}<img${attrStr} />\n`;
@@ -198,6 +185,7 @@ export const generateHtmlExport = (
     baseThemeCss,
     scopedOverridesCss,
     sharedCss,
+    pageCssRules(nodes),
     elementCustomCss,
     usedAnimationKeyframesCss,
   ]

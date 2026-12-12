@@ -1,5 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyCode, hasCode } from './utils/codeWorkspace';
+import { usePageSource } from './hooks/usePageSource';
+import { pageCssRules } from './utils/pageRendering';
+import { PageSourcePanel } from './components/PageSourcePanel';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { AutoSaveToast } from './components/AutoSaveToast';
@@ -369,9 +372,25 @@ export default function App() {
   >('canvas');
   const [responsivePreview, setResponsivePreview] = useState<boolean>(false);
   const [showCode, setShowCode] = useState<boolean>(false);
+  const source = usePageSource(nodes, commitNodes, selectedId, setSelectedIds);
+  const sourceVisible = source.open && !previewMode && !showCode && !responsivePreview;
+  const openSource = () => {
+    setShowCode(false);
+    setPreviewMode(false);
+    setResponsivePreview(false);
+    setCodeWorkspaceOpen(false);
+    source.setOpen(true);
+  };
+  const pageCss = useMemo(() => pageCssRules(nodes), [nodes.root.props.pageCss]);
   const [codeWorkspaceOpen, setCodeWorkspaceOpen] = useState(false);
   const [codeWorkspaceLoaded, setCodeWorkspaceLoaded] = useState(false);
+  const [pageScriptsOnly, setPageScriptsOnly] = useState(false);
+  const resetSource = useCallback(() => {
+    setCodeWorkspaceLoaded(false);
+    source.resetPage();
+  }, [source.resetPage]);
   const openCodeWorkspace = useCallback((blockId?: string) => {
+    setPageScriptsOnly(false);
     if (blockId) setSelectedIds([blockId]);
     setCodeWorkspaceLoaded(true);
     setCodeWorkspaceOpen(true);
@@ -746,7 +765,7 @@ export default function App() {
     (result: WebpageImportResult, mode: 'append' | 'replace') => {
       const inserted = applyPageTemplateToTree(nodes, selectedId, result.blueprint, mode);
       if (!inserted.createdId) return;
-      if (mode === 'replace') setCodeWorkspaceLoaded(false);
+      if (mode === 'replace') resetSource();
       commitNodes(inserted.nodes);
       setSelectedIds([inserted.createdId]);
       recordComponentHistory(inserted.nodes, inserted.createdId, 'added');
@@ -874,7 +893,7 @@ export default function App() {
         options
       );
       if (!result.createdId) return;
-      if (mode === 'replace') setCodeWorkspaceLoaded(false);
+      if (mode === 'replace') resetSource();
       commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
       recordComponentHistory(result.nodes, result.createdId, 'added');
@@ -905,7 +924,7 @@ export default function App() {
         { flattenChildrenOnReplace: false }
       );
       if (!inserted.createdId) return;
-      if (mode === 'replace') setCodeWorkspaceLoaded(false);
+      if (mode === 'replace') resetSource();
       commitNodes(inserted.nodes);
       setSelectedIds([inserted.createdId]);
       recordComponentHistory(inserted.nodes, inserted.createdId, 'added');
@@ -1691,7 +1710,7 @@ export default function App() {
       triggerConfirmReset();
       return;
     }
-    setCodeWorkspaceLoaded(false);
+    resetSource();
     commitNodes(INITIAL_NODES);
     setSelectedIds(['root']);
     setMultiSelectMode(false);
@@ -1907,7 +1926,7 @@ export default function App() {
 
   const handleOpenProject = useCallback((project: SavedProjectRecord) => {
     setCodeWorkspaceOpen(false);
-    setCodeWorkspaceLoaded(false);
+    resetSource();
     const clonedNodes = JSON.parse(JSON.stringify(project.nodes)) as NodesMap;
     setHistory({ past: [], present: clonedNodes, future: [] });
     setThemeVars(JSON.parse(JSON.stringify(project.themeVars)));
@@ -2017,7 +2036,8 @@ export default function App() {
           handleRedo();
           break;
         case 'toggle-code':
-          setShowCode((prev) => !prev);
+          if (sourceVisible) source.panel.onClose();
+          else openSource();
           break;
         case 'toggle-theme':
           handleToggleThemeMode();
@@ -2040,6 +2060,8 @@ export default function App() {
     handleUndo,
     handleRedo,
     handleToggleThemeMode,
+    sourceVisible,
+    source.panel.onClose,
   ]);
 
   const handleExecuteCommand = useCallback(
@@ -2154,11 +2176,13 @@ export default function App() {
             nodes={nodes}
             selectedId={selectedId}
             open={codeWorkspaceOpen}
+            pageScriptsOnly={pageScriptsOnly}
+            onOpenPageSource={openSource}
             onClose={() => setCodeWorkspaceOpen(false)}
             onApply={(id, draft) => commitNodes(current =>
               isNodeLockedInTree(current, id) ? current : applyCode(current, id, draft)
             )}
-            onAddBlock={() => handleAddNode('CodeBlock')}
+            onAddBlock={() => { setPageScriptsOnly(false); handleAddNode('CodeBlock'); }}
             renderPreview={renderDocument}
           />
         </Suspense>
@@ -2175,6 +2199,7 @@ export default function App() {
       {elementCustomStyleCss && (
         <style id="editor-element-custom-css">{elementCustomStyleCss}</style>
       )}
+      {pageCss && <style id="editor-page-css">{pageCss}</style>}
       {arbitraryGridCssRules && (
         <style id="editor-arbitrary-grid-vars">{arbitraryGridCssRules}</style>
       )}
@@ -2286,7 +2311,9 @@ export default function App() {
             }}
             showCode={showCode}
             onToggleShowCode={() => setShowCode((s) => !s)}
-            onOpenCodeWorkspace={() => openCodeWorkspace()}
+            sourceVisible={sourceVisible}
+            onToggleSource={sourceVisible ? source.panel.onClose : openSource}
+            onOpenCodeWorkspace={() => { source.flush(); openCodeWorkspace(); }}
             nodes={nodes}
             layerSearchQuery={layerSearchQuery}
             onChangeLayerSearchQuery={setLayerSearchQuery}
@@ -2371,6 +2398,7 @@ export default function App() {
             />
           )}
 
+          <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
           <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
             {showRulers && !showCode && !responsivePreview && (
               <CanvasRulers
@@ -2401,6 +2429,7 @@ export default function App() {
             >
               {showCode ? (
                 <CodeExportView
+                  onEditPage={openSource}
                   reactCode={generatedCode}
                   htmlCode={generatedHtml}
                   svgCode={generatedSvg}
@@ -2502,6 +2531,21 @@ export default function App() {
             </div>
           </div>
 
+          {sourceVisible && (
+            <PageSourcePanel
+              {...source.panel}
+              onScripts={() => {
+                source.flush();
+                openCodeWorkspace();
+                setPageScriptsOnly(true);
+              }}
+              onExport={() => {
+                source.flush();
+                setShowCode(true);
+              }}
+            />
+          )}
+          </div>
           {!showCode && !responsivePreview && !previewMode && (
             <CanvasStatusBar
               width={canvasWidth}

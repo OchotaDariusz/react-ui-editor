@@ -14,6 +14,7 @@ export type TemplateInsertMode = 'append' | 'replace';
 interface PageBlueprint extends NodeBlueprint {
   page?: {
     snippets?: string;
+    css?: string;
     nodeIds: string[];
   };
 }
@@ -90,7 +91,7 @@ export const createCustomPageTemplateFromCanvas = (
     })`;
 
   let templateRoot: PageBlueprint;
-  const nodeIds = hasCode(nodes) ? [] as string[] : undefined;
+  const nodeIds = hasCode(nodes) || rootNode.props.pageCss ? [] as string[] : undefined;
   if (rootNode.children.length === 1) {
     const single = serializeNodeSubtreeToBlueprint(nodes, rootNode.children[0], nodeIds);
     if (!single) return null;
@@ -111,7 +112,11 @@ export const createCustomPageTemplateFromCanvas = (
     };
   }
 
-  templateRoot.page = { snippets: rootNode.props.codeSnippets, nodeIds: nodeIds ?? [] };
+  templateRoot.page = {
+    snippets: rootNode.props.codeSnippets,
+    css: rootNode.props.pageCss,
+    nodeIds: nodeIds ?? [],
+  };
 
   return {
     id: `custom-tpl-${Date.now().toString(36)}-${Math.random()
@@ -145,6 +150,8 @@ export const applyPageTemplateToTree = (
   const props = { ...root.props };
   if (blueprint.page?.snippets) props.codeSnippets = blueprint.page.snippets;
   else delete props.codeSnippets;
+  if (blueprint.page?.css) props.pageCss = blueprint.page.css;
+  else delete props.pageCss;
   let nextNodes: NodesMap = {
     root: {
       ...root,

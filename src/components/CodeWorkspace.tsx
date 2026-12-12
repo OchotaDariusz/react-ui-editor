@@ -18,6 +18,8 @@ interface WorkspaceProps {
   onClose: () => void;
   onApply: (id: string, draft: CodeDraft) => void;
   onAddBlock: () => void;
+  pageScriptsOnly: boolean;
+  onOpenPageSource: () => void;
   renderPreview?: (nodes: NodesMap) => string;
 }
 
@@ -30,12 +32,12 @@ const initialLibrary = () => {
   catch { return []; }
 };
 
-export default function CodeWorkspace({ nodes, selectedId, open, onClose, onApply, onAddBlock, renderPreview = defaultPreview }: WorkspaceProps) {
+export default function CodeWorkspace({ nodes, selectedId, open, onClose, onApply, onAddBlock, pageScriptsOnly, onOpenPageSource, renderPreview = defaultPreview }: WorkspaceProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const splitter = useRef<HTMLDivElement>(null);
   const [targetId, setTargetId] = useState('root');
-  const [drafts, setDrafts] = useState<Record<string, CodeDraft>>({});
+  const [drafts, setDrafts] = useState<Record<string, Partial<CodeDraft>>>({});
   const [language, setLanguage] = useState<Language>('js');
   const [snippetId, setSnippetId] = useState('');
   const [saved, setSaved] = useState(initialLibrary);
@@ -47,7 +49,7 @@ export default function CodeWorkspace({ nodes, selectedId, open, onClose, onAppl
 
   const target = nodes[targetId] ? targetId : 'root';
   const committed = useMemo(() => readCode(nodes, target), [nodes, target]);
-  const draft = drafts[target] ?? committed;
+  const draft = { ...committed, ...drafts[target] };
   const dirty = Boolean(drafts[target]);
   const pendingTargets = Object.keys(drafts).filter(id => id !== target && nodes[id]);
   const locked = isNodeLockedInTree(nodes, target) || Boolean(nodes[target]?.locked);
@@ -66,9 +68,9 @@ export default function CodeWorkspace({ nodes, selectedId, open, onClose, onAppl
 
   const selectedBlock = nodes[selectedId]?.type === 'CodeBlock' ? selectedId : 'root';
   useLayoutEffect(() => {
-    if (open) chooseTarget(selectedBlock);
+    if (open) chooseTarget(pageScriptsOnly ? 'root' : selectedBlock);
     else setRun(null);
-  }, [open, selectedBlock]);
+  }, [open, selectedBlock, pageScriptsOnly]);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -101,8 +103,12 @@ export default function CodeWorkspace({ nodes, selectedId, open, onClose, onAppl
     setNotice('');
     setDrafts(current => {
       const next = { ...current };
-      const edited = { ...(current[target] ?? committed), ...patch };
-      if (JSON.stringify(edited) === JSON.stringify(committed)) delete next[target];
+      // Only retain edited fields so a snippet draft can't undo a later page HTML edit.
+      const edited = { ...current[target], ...patch };
+      if (edited.html === committed.html) delete edited.html;
+      if (edited.css === committed.css) delete edited.css;
+      if (edited.snippets && JSON.stringify(edited.snippets) === JSON.stringify(committed.snippets)) delete edited.snippets;
+      if (!Object.keys(edited).length) delete next[target];
       else next[target] = edited;
       return next;
     });
@@ -158,7 +164,8 @@ export default function CodeWorkspace({ nodes, selectedId, open, onClose, onAppl
   }
 
   const previewNodes = useMemo(() => Object.entries(drafts).reduce(
-    (tree, [id, value]) => nodes[id] && !isNodeLockedInTree(nodes, id) ? applyCode(tree, id, value) : tree,
+    (tree, [id, value]) => nodes[id] && !isNodeLockedInTree(nodes, id)
+      ? applyCode(tree, id, { ...readCode(tree, id), ...value }) : tree,
     nodes,
   ), [nodes, drafts]);
   const deferredNodes = useDeferredValue(previewNodes);
@@ -200,6 +207,7 @@ export default function CodeWorkspace({ nodes, selectedId, open, onClose, onAppl
           ))}
         </select>
         <button onClick={onAddBlock}><Plus />Code block</button>
+        <button onClick={onOpenPageSource}><Code2 />Page source</button>
         <div className="cw-actions">
           <button disabled={!dirty || locked} onClick={apply} title="Apply changes (Ctrl/Cmd+S)"><Check />Apply</button>
           <button disabled={!dirty} onClick={discard}>Discard</button>

@@ -49,6 +49,8 @@ interface EditorToolbarProps {
   onToggleResponsivePreview: () => void;
   showCode: boolean;
   onToggleShowCode: () => void;
+  sourceVisible: boolean;
+  onToggleSource: () => void;
   onOpenCodeWorkspace?: () => void;
   nodes: NodesMap;
   layerSearchQuery: string;
@@ -164,6 +166,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
 
   const runAction = (action: () => void) => { setPopover(null); action(); };
   const enterEdit = () => {
+    if (props.sourceVisible) props.onToggleSource();
     if (previewMode) onTogglePreview();
     else {
       if (showCode) onToggleShowCode();
@@ -200,9 +203,9 @@ export function EditorToolbar(props: EditorToolbarProps) {
         </div>
 
         <div className="studio-mode-switch" role="group" aria-label="Tryb pracy">
-          <ToolButton icon={Edit3} label="Edycja" active={editing} onClick={enterEdit}><span>Edycja</span></ToolButton>
+          <ToolButton icon={Edit3} label="Edycja" active={editing && !props.sourceVisible} onClick={enterEdit}><span>Edycja</span></ToolButton>
           <ToolButton icon={Eye} label="Podgląd" active={previewMode && !showCode && !responsivePreview} onClick={enterPreview}><span>Podgląd</span></ToolButton>
-          <ToolButton icon={Code} label="Kod" active={showCode} onClick={() => { if (!showCode) onToggleShowCode(); }}><span>Kod</span></ToolButton>
+          <ToolButton icon={Code} label="Page source" data-testid="page-source-toggle" active={props.sourceVisible || showCode} onClick={props.onToggleSource}><span>Kod</span></ToolButton>
           <ToolButton icon={FileCode2} label="Code & scripts" onClick={onOpenCodeWorkspace}><span>Scripts</span></ToolButton>
         </div>
 

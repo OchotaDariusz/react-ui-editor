@@ -193,7 +193,7 @@ export function CustomStylesPanel({
     () => elementClassName.split(/\s+/).filter(Boolean),
     [elementClassName]
   );
-  const rawCssValue = selectedNode?.customStyleCss || '';
+  const rawCssValue = selectedNode?.customStyleCss ?? selectedNode?.htmlAttrs?.style ?? '';
 
   const cssTokens = useMemo(
     () => tokenizeCssForHighlight(rawCssValue),

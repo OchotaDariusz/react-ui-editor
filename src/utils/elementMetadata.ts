@@ -1,5 +1,7 @@
 import type { EditorNode, NodesMap } from '../types/editor';
 import { escapeHtmlAttr } from './escaping';
+import { parseCssDeclarations } from './cssEditor';
+import { scriptJson } from './codeWorkspace';
 
 export type MetadataAttrKind = 'data' | 'aria';
 
@@ -180,6 +182,28 @@ export function removeNodeHtmlAttrInTree(
 
 const SKIPPED_JSX_HTML_ATTRS = new Set(['class', 'classname', 'style', 'data-node-id', 'ref']);
 
+export function inlineReactStyle(style?: string) {
+  if (!style || typeof style !== 'string') return undefined;
+  const declarations = parseCssDeclarations(style);
+  const output: Record<string, string> = {};
+  for (const [property, value] of Object.entries(declarations)) {
+    const key = property.startsWith('--') ? property : property.toLowerCase()
+      .replace(/^-ms-/, 'ms-')
+      .replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
+    output[key] = value.replace(/\s*!important\s*$/i, '');
+  }
+  return output;
+}
+
+const JSX_NAMES: Record<string, string> = {
+  for: 'htmlFor', tabindex: 'tabIndex', readonly: 'readOnly', maxlength: 'maxLength',
+  minlength: 'minLength', autocomplete: 'autoComplete', autofocus: 'autoFocus',
+  srcset: 'srcSet', crossorigin: 'crossOrigin', spellcheck: 'spellCheck',
+};
+const BOOLEAN_ATTRS = new Set([
+  'required', 'disabled', 'readonly', 'checked', 'multiple', 'autofocus', 'open', 'hidden',
+]);
+
 /**
  * Serializes custom `data-*`, `aria-*`, `role`, and other valid `htmlAttrs`
  * into safe JSX prop strings (e.g. ` data-track="cta" aria-label="Start"`).
@@ -188,16 +212,19 @@ export function formatHtmlAttrsForJsx(
   htmlAttrs?: Record<string, string>
 ): string {
   if (!htmlAttrs) return '';
-  let out = '';
+  const style = inlineReactStyle(htmlAttrs.style);
+  let out = style ? ` style={${scriptJson(style)}}` : '';
   for (const [k, v] of Object.entries(htmlAttrs)) {
     if (
       !VALID_GENERIC_ATTR_RE.test(k) ||
+      /^on/i.test(k) ||
       typeof v !== 'string' ||
       SKIPPED_JSX_HTML_ATTRS.has(k.toLowerCase())
     ) {
       continue;
     }
-    out += ` ${k}="${escapeHtmlAttr(v)}"`;
+    const name = Object.hasOwn(JSX_NAMES, k) ? JSX_NAMES[k] : k;
+    out += BOOLEAN_ATTRS.has(k) ? ` ${name}` : ` ${name}="${escapeHtmlAttr(v)}"`;
   }
   return out;
 }
@@ -216,7 +243,7 @@ export function getSafeDomMetadataAttrs(
     if (
       typeof v === 'string' &&
       !RESERVED_DATA_ATTRS.has(lower) &&
-      (VALID_DATA_ATTR_RE.test(lower) || VALID_ARIA_ATTR_RE.test(lower))
+      (lower === 'id' || lower === 'title' || VALID_DATA_ATTR_RE.test(lower) || VALID_ARIA_ATTR_RE.test(lower))
     ) {
       result[lower] = v;
     }

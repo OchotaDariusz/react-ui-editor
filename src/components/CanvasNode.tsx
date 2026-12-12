@@ -40,7 +40,8 @@ import {
   type RectBox,
   type ResizeHandleDirection,
 } from '../utils/smartGuides';
-import { getSafeDomMetadataAttrs } from '../utils/elementMetadata';
+import { getSafeDomMetadataAttrs, inlineReactStyle } from '../utils/elementMetadata';
+import { containerTag, headingTag, textTag } from '../utils/pageRendering';
 import { isNodeLockedInTree } from '../utils/alignAndLock';
 import { canInlineEditNode } from '../utils/studioEnhancements';
 import { canvasClassName } from '../utils/responsiveCanvas';
@@ -626,6 +627,7 @@ export const CanvasNode = memo(function CanvasNode({
 
   const dndDataProps = {
     ...getSafeDomMetadataAttrs(node.htmlAttrs),
+    style: inlineReactStyle(node.htmlAttrs?.style),
     'data-node-id': id,
     'data-node-type': node.type,
     'data-selected': isSelected ? 'true' : undefined,
@@ -1036,10 +1038,14 @@ export const CanvasNode = memo(function CanvasNode({
         </div>
       );
     case 'Container':
-    case 'Grid':
+    case 'Grid': {
+      const Container = containerTag(node);
+      const expandable = Container === 'details' || Container === 'dialog';
       return (
-        <div
+        <Container
           ref={attachRef}
+          open={expandable ? (!previewMode || node.htmlAttrs?.open !== undefined) : undefined}
+          onSubmit={event => event.preventDefault()}
           {...dndDataProps}
           className={baseClassName}
           onClick={handleClick}
@@ -1085,48 +1091,33 @@ export const CanvasNode = memo(function CanvasNode({
             </span>
           )}
           {renderedChildNodes}
-        </div>
+        </Container>
       );
+    }
     case 'Heading':
+    case 'Text': {
+      const Tag = node.type === 'Heading' ? headingTag(node) : textTag(node);
       return (
-        <h2
+        <Tag
           ref={attachRef}
           {...dndDataProps}
           data-inline-editing={isInlineEditing ? 'true' : undefined}
-          title={
-            !previewMode && !isLocked
-              ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
-              : undefined
-          }
+          title={node.htmlAttrs?.title ?? (!previewMode && !isLocked
+            ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
+            : undefined)}
           className={baseClassName}
-          onClick={handleClick}
+          onClick={event => {
+            if (Tag === 'a' || Tag === 'label' || (!previewMode && Tag === 'summary')) event.preventDefault();
+            handleClick(event);
+          }}
           onDoubleClick={handleDoubleClickInline}
         >
           {dragHandle}
           {resizeHandles}
           {isInlineEditing ? inlineEditOverlay : node.content}
-        </h2>
+        </Tag>
       );
-    case 'Text':
-      return (
-        <p
-          ref={attachRef}
-          {...dndDataProps}
-          data-inline-editing={isInlineEditing ? 'true' : undefined}
-          title={
-            !previewMode && !isLocked
-              ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
-              : undefined
-          }
-          className={baseClassName}
-          onClick={handleClick}
-          onDoubleClick={handleDoubleClickInline}
-        >
-          {dragHandle}
-          {resizeHandles}
-          {isInlineEditing ? inlineEditOverlay : node.content}
-        </p>
-      );
+    }
     case 'Badge': {
       const { widthToken, heightToken } = extractTailwindSizeTokens(
         node.props.className
@@ -1141,11 +1132,11 @@ export const CanvasNode = memo(function CanvasNode({
           ref={attachRef}
           {...dndDataProps}
           data-inline-editing={isInlineEditing ? 'true' : undefined}
-          title={
+          title={node.htmlAttrs?.title ?? (
             !previewMode && !isLocked
               ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
               : undefined
-          }
+          )}
           className={`${needsBlockDisplay ? 'inline-block ' : ''}${baseClassName}`.trim()}
           onClick={handleClick}
           onDoubleClick={handleDoubleClickInline}
@@ -1163,11 +1154,11 @@ export const CanvasNode = memo(function CanvasNode({
           type="button"
           {...dndDataProps}
           data-inline-editing={isInlineEditing ? 'true' : undefined}
-          title={
+          title={node.htmlAttrs?.title ?? (
             !previewMode && !isLocked
               ? 'Kliknij dwukrotnie, aby edytować tekst na płótnie'
               : undefined
-          }
+          )}
           className={baseClassName}
           onClick={handleClick}
           onDoubleClick={handleDoubleClickInline}
@@ -1181,6 +1172,7 @@ export const CanvasNode = memo(function CanvasNode({
       if (previewMode) {
         return (
           <input
+            type={node.htmlAttrs?.type}
             ref={attachRef}
             {...dndDataProps}
             className={baseClassName}
@@ -1202,6 +1194,7 @@ export const CanvasNode = memo(function CanvasNode({
           {dragHandle}
           {resizeHandles}
           <input
+            type={node.htmlAttrs?.type}
             className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
             placeholder={node.props.placeholder}
             readOnly
@@ -1238,7 +1231,7 @@ export const CanvasNode = memo(function CanvasNode({
             {...dndDataProps}
             className={baseClassName}
             src={node.props.src}
-            alt={node.name || 'Element graficzny'}
+            alt={node.htmlAttrs?.alt ?? (node.name || 'Element graficzny')}
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
           />
@@ -1259,7 +1252,7 @@ export const CanvasNode = memo(function CanvasNode({
           <img
             className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
             src={node.props.src}
-            alt={node.name || 'Element graficzny'}
+            alt={node.htmlAttrs?.alt ?? (node.name || 'Element graficzny')}
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
           />

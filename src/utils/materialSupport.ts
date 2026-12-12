@@ -13,8 +13,13 @@ import { buildElementCustomStyleCssRules } from './cssEditor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { getBootstrapAssets } from './bootstrapSupport';
 import { codeMarkup, reactCodeEffect, scriptJson, withRuntime } from './codeWorkspace';
+import {
+  containerTag, defaultTypeAttr, formatNodeHtmlAttrs, headingTag, nodeHtmlAttributes,
+  pageCssRules, pageStyleJsx, textTag,
+} from './pageRendering';
 import { formatHtmlAttrsForJsx } from './elementMetadata';
 import {
+  escapeJsxText,
   escapeHtmlAttr as escapeAttr,
   escapeHtmlText as escapeText,
 } from './escaping';
@@ -1043,17 +1048,7 @@ function renderMaterialOrPlainNodeHtml(
   if (node.sourceLibrary === 'md3' && mdTag) {
     let attrs = ` data-node-id="${escapeAttr(id)}"`;
     if (cls) attrs += ` class="${escapeAttr(cls)}"`;
-    if (props.placeholder && mdTag.includes('text-field')) {
-      attrs += ` placeholder="${escapeAttr(props.placeholder)}"`;
-    }
-    if (node.htmlAttrs) {
-      for (const [k, v] of Object.entries(node.htmlAttrs)) {
-        if (k.toLowerCase() === 'data-node-id') continue;
-        if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(k)) {
-          attrs += ` ${k}="${escapeAttr(v)}"`;
-        }
-      }
-    }
+    attrs += formatNodeHtmlAttrs(node);
     const text =
       mdTag === 'md-filled-button' || mdTag === 'md-outlined-button'
         ? escapeText(node.content || 'Button')
@@ -1066,23 +1061,7 @@ function renderMaterialOrPlainNodeHtml(
   if (node.themeOverrides && Object.keys(node.themeOverrides).length > 0) {
     attrStr += ` data-theme-scope="${escapeAttr(id)}"`;
   }
-  if (node.htmlAttrs) {
-    for (const [k, v] of Object.entries(node.htmlAttrs)) {
-      if (k.toLowerCase() === 'data-node-id') continue;
-      if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(k)) {
-        attrStr += ` ${k}="${escapeAttr(v)}"`;
-      }
-    }
-  }
-  if (node.type === 'Input' && props.placeholder) {
-    attrStr += ` placeholder="${escapeAttr(props.placeholder)}"`;
-  }
-  if (node.type === 'Image' && props.src) {
-    attrStr += ` src="${escapeAttr(props.src)}" alt="${escapeAttr(
-      node.name || 'image'
-    )}"`;
-  }
-
+  attrStr += formatNodeHtmlAttrs(node);
   if (node.type === 'CodeBlock') {
     return `${indent}<div${attrStr}>${codeMarkup(id, props)}</div>\n`;
   }
@@ -1090,13 +1069,12 @@ function renderMaterialOrPlainNodeHtml(
     const inner = node.children
       .map((childId) => renderMaterialOrPlainNodeHtml(nodes, childId, indent + '  '))
       .join('');
-    return `${indent}<div${attrStr}>\n${inner}${indent}</div>\n`;
+    const tag = containerTag(node);
+    return `${indent}<${tag}${attrStr}>\n${inner}${indent}</${tag}>\n`;
   }
-  if (node.type === 'Heading') {
-    return `${indent}<h2${attrStr}>${escapeText(node.content || '')}</h2>\n`;
-  }
-  if (node.type === 'Text') {
-    return `${indent}<p${attrStr}>${escapeText(node.content || '')}</p>\n`;
+  if (node.type === 'Heading' || node.type === 'Text') {
+    const tag = node.type === 'Heading' ? headingTag(node) : textTag(node);
+    return `${indent}<${tag}${attrStr}>${escapeText(node.content || '')}</${tag}>\n`;
   }
   if (node.type === 'Badge') {
     return `${indent}<span${attrStr}>${escapeText(node.content || '')}</span>\n`;
@@ -1108,15 +1086,13 @@ function renderMaterialOrPlainNodeHtml(
             node.content || ''
           )}</span>`
         : escapeText(node.content || '');
-    return `${indent}<button type="button"${attrStr}>${label}</button>\n`;
+    return `${indent}<button${defaultTypeAttr(node)}${attrStr}>${label}</button>\n`;
   }
   if (node.type === 'Input') {
     if (node.sourceLibrary === 'md2') {
-      return `${indent}<label class="mdc-text-field mdc-text-field--filled" data-mdc-auto-init="MDCTextField" data-node-id="${escapeAttr(id)}"><span class="mdc-text-field__ripple"></span><input class="mdc-text-field__input" type="text" placeholder="${escapeAttr(
-        props.placeholder || ''
-      )}" /><span class="mdc-line-ripple"></span></label>\n`;
+      return `${indent}<label class="mdc-text-field mdc-text-field--filled" data-mdc-auto-init="MDCTextField" data-node-id="${escapeAttr(id)}"><span class="mdc-text-field__ripple"></span><input class="mdc-text-field__input"${defaultTypeAttr(node)}${formatNodeHtmlAttrs(node)} /><span class="mdc-line-ripple"></span></label>\n`;
     }
-    return `${indent}<input type="text"${attrStr} />\n`;
+    return `${indent}<input${defaultTypeAttr(node)}${attrStr} />\n`;
   }
   if (node.type === 'Image') {
     return `${indent}<img${attrStr} />\n`;
@@ -1168,6 +1144,7 @@ export function buildConditionalPlainHtmlDocument(params: {
     buildThemeCssRules(themeVars),
     buildScopedThemeOverrideCssRules(nodes, 'data-theme-scope'),
     sharedThemeCss.trim(),
+    pageCssRules(nodes),
     buildElementCustomStyleCssRules(nodes),
     ...mdTokenRules,
   ]
@@ -1271,7 +1248,7 @@ export function generateMuiReactJsxExport(
     const meta = node.materialMeta;
     const tag = meta?.componentTag;
     const rootRef = id === 'root' && codeEffect ? ' ref={codeRoot}' : '';
-    const attrs = ` data-node-id="${escapeAttr(id)}"${rootRef}${formatHtmlAttrsForJsx(node.htmlAttrs)}`;
+    const attrs = ` data-node-id="${escapeAttr(id)}"${rootRef}${formatHtmlAttrsForJsx(nodeHtmlAttributes(node))}`;
     const classAttr = node.props.className ? ` className="${escapeAttr(node.props.className)}"` : '';
     if (node.type === 'CodeBlock') {
       return `${indent}<div${classAttr}${attrs} dangerouslySetInnerHTML={{ __html: ${scriptJson(codeMarkup(id, node.props))} }} />`;
@@ -1283,29 +1260,25 @@ export function generateMuiReactJsxExport(
         sxParts.push(`'& ${selector}': ${rule}`);
       }
     }
-    const sxAttr = attrs + (sxParts.length > 0 ? ` sx={{ ${sxParts.join(', ')} }}` : '');
+    const sxAttr = classAttr + attrs + (sxParts.length > 0 ? ` sx={{ ${sxParts.join(', ')} }}` : '');
 
     if (tag === 'Button') {
       const variant = meta?.muiProps?.variant || 'contained';
       const color = meta?.muiProps?.color || 'primary';
       const size = meta?.muiProps?.size || 'medium';
-      return `${indent}<Button variant="${variant}" color="${color}" size="${size}"${sxAttr}>${escapeText(
+      return `${indent}<Button variant="${variant}" color="${color}" size="${size}"${sxAttr}>${escapeJsxText(
         node.content || 'Button'
       )}</Button>`;
     }
     if (tag === 'TextField') {
       const label = meta?.muiProps?.label || node.name || 'Pole';
       const variant = meta?.muiProps?.variant || 'outlined';
-      return `${indent}<TextField label="${escapeAttr(
-        String(label)
-      )}" placeholder="${escapeAttr(
-        node.props?.placeholder || ''
-      )}" variant="${variant}" size="${meta?.muiProps?.size || 'small'}"${sxAttr} />`;
+      return `${indent}<TextField label="${escapeAttr(String(label))}" variant="${variant}" size="${meta?.muiProps?.size || 'small'}"${sxAttr} />`;
     }
     if (tag === 'Alert') {
       const severity = meta?.muiProps?.severity || 'info';
       const variant = meta?.muiProps?.variant || 'standard';
-      return `${indent}<Alert severity="${severity}" variant="${variant}"${sxAttr}>${escapeText(
+      return `${indent}<Alert severity="${severity}" variant="${variant}"${sxAttr}>${escapeJsxText(
         node.content || ''
       )}</Alert>`;
     }
@@ -1331,12 +1304,19 @@ export function generateMuiReactJsxExport(
     }
 
     if (isContainerNodeType(node.type)) {
+      const component = node.props.htmlTag ? ` component="${containerTag(node)}"` : '';
       return childrenCode
-        ? `${indent}<Box${classAttr}${attrs}>\n${childrenCode}\n${indent}</Box>`
-        : `${indent}<Box${classAttr}${attrs} />`;
+        ? `${indent}<Box${component}${classAttr}${attrs}>\n${childrenCode}\n${indent}</Box>`
+        : `${indent}<Box${component}${classAttr}${attrs} />`;
     }
-
-    return `${indent}<Box${classAttr}${attrs}>${escapeText(node.content || '')}</Box>`;
+    const attributes = classAttr + attrs;
+    if (node.type === 'Input') return `${indent}<input${attributes} />`;
+    if (node.type === 'Image') return `${indent}<img${attributes} />`;
+    const content = escapeJsxText(node.content || '');
+    if (node.type === 'Button') return `${indent}<button${defaultTypeAttr(node)}${attributes}>${content}</button>`;
+    if (node.type === 'Badge') return `${indent}<span${attributes}>${content}</span>`;
+    const element = node.type === 'Heading' ? headingTag(node) : textTag(node);
+    return `${indent}<${element}${attributes}>${content}</${element}>`;
   };
 
   const importList = Array.from(usedMuiImports).sort().join(', ');
@@ -1355,6 +1335,7 @@ const muiTheme = createTheme({
 export function GeneratedMuiPage() {
 ${codeEffect}  return (
     <ThemeProvider theme={muiTheme}>
+      ${pageStyleJsx(nodes)}
 ${treeCode}
     </ThemeProvider>
   );

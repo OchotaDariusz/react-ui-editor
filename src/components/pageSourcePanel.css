@@ -1,0 +1,132 @@
+.page-source {
+  --ps-bg: #fff;
+  --ps-panel: #f7f9fc;
+  --ps-border: #dce3ee;
+  --ps-text: #475569;
+  --ps-hover: #e9effa;
+  --ps-blue: #2456cf;
+  --ps-green: #08785b;
+  --ps-red: #b42318;
+  --ps-error-bg: #fff3f1;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  container: page-source / inline-size;
+  min-width: 0;
+  min-height: min(120px, 85%);
+  max-height: 100%;
+  overflow: hidden;
+  background: var(--ps-bg);
+  color: var(--ps-text);
+  border-top: 1px solid var(--ps-border);
+  box-shadow: 0 -3px 12px #0f172a09;
+  font-size: 12px;
+}
+
+html.dark .page-source {
+  --ps-bg: #111b2b;
+  --ps-panel: #172235;
+  --ps-border: #304056;
+  --ps-text: #cbd5e1;
+  --ps-hover: #25364e;
+  --ps-blue: #9cbcff;
+  --ps-green: #6de0bc;
+  --ps-red: #ffaba4;
+  --ps-error-bg: #3d202b;
+}
+
+.ps-resize {
+  flex: none;
+  height: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--ps-panel);
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+.ps-resize::before { content: ''; width: 42px; height: 3px; border-radius: 2px; background: var(--ps-border); }
+.ps-resize:is(:hover, :focus-visible, :active)::before { background: var(--ps-blue); }
+.ps-toolbar, .ps-tabs, .ps-status, .ps-actions, .ps-error, .ps-toolbar button { display: flex; align-items: center; }
+.ps-toolbar {
+  flex: none;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 9px 5px;
+  background: var(--ps-panel);
+  border-bottom: 1px solid var(--ps-border);
+}
+.ps-toolbar:first-child { padding-top: 6px; }
+.ps-toolbar svg { width: 15px; height: 15px; flex: none; }
+.ps-tabs, .ps-actions { gap: 2px; }
+.ps-toolbar button, .ps-error button {
+  min-height: 29px;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: inherit;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ps-toolbar button:disabled { opacity: .43; cursor: default; }
+.ps-toolbar button:hover:not(:disabled) { background: var(--ps-hover); color: var(--ps-blue); }
+.ps-tabs button[aria-pressed=true] {
+  color: var(--ps-blue);
+  background: var(--ps-bg);
+  border-color: var(--ps-border);
+  box-shadow: 0 1px 3px #0f172a09;
+}
+.page-source :is(.ps-toolbar button, .ps-error button, .ps-resize, .ps-help):focus-visible {
+  outline: 2px solid var(--ps-blue);
+  outline-offset: -2px;
+}
+.ps-tabs svg { width: 12px; height: 12px; }
+.ps-help { cursor: help; }
+.ps-status { margin-left: auto; gap: 4px; font-size: 11px; font-weight: 550; white-space: nowrap; }
+.page-source[data-status=synced] .ps-status { color: var(--ps-green); }
+.page-source[data-status=pending] .ps-status, .ps-sync:not(:disabled) { color: var(--ps-blue); }
+.page-source:is([data-status=invalid], [data-status=conflict]) .ps-status { color: var(--ps-red); }
+.ps-error {
+  gap: 8px;
+  background: var(--ps-error-bg);
+  color: var(--ps-red);
+  padding: 4px 10px;
+  overflow: auto;
+  max-height: 35%;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+.ps-error button { text-decoration: underline; text-underline-offset: 3px; }
+.ps-editor {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: white;
+  color: #172033;
+  color-scheme: light;
+  font-size: 13px;
+}
+.ps-editor .cw-editor-host, .ps-editor .cm-editor { height: 100%; }
+.ps-editor .cm-scroller { overflow: auto; font-family: var(--font-mono, monospace); }
+.ps-editor .cm-editor.cm-focused { outline: none; }
+.ps-editor .cm-content { padding-block: 8px; }
+.ps-editor .cm-gutters { background: #f7f9fc; color: #6a7890; border-color: #e4e8f0; }
+.ps-loading { display: block; padding: 12px; }
+
+@container page-source (max-width: 575px) {
+  .ps-help, .ps-sync span { display: none; }
+  .ps-toolbar { gap: 4px; padding-inline: 5px; }
+  .ps-toolbar button { padding-inline: 5px; }
+}
+@container page-source (max-width: 405px) {
+  .ps-status span, .ps-tabs svg { display: none; }
+  .ps-status { margin-inline: auto; }
+  .ps-tabs, .ps-actions { gap: 0; }
+}
+@container page-source (max-width: 315px) {
+  .ps-toolbar { flex-wrap: wrap; }
+  .ps-actions { margin-left: auto; }
+}

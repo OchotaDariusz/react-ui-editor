@@ -25,6 +25,7 @@ import type {
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { formatHtmlAttrsForJsx } from './elementMetadata';
 import { codeMarkup, hasCode, reactCodeEffect, scriptJson } from './codeWorkspace';
+import { containerTag, defaultTypeAttr, headingTag, nodeHtmlAttributes, pageStyleJsx, textTag } from './pageRendering';
 import {
   escapeHtmlAttr as escapeAttr,
   escapeHtmlText,
@@ -596,7 +597,7 @@ const buildNodeJSX = (
   id: string,
   indent = '    ',
   pretty = true,
-  includeSelectors = hasCode(nodes),
+  includeSelectors = hasCode(nodes) || Boolean(nodes.root?.props.pageCss),
   rootRef = false
 ): string => {
   const node = nodes[id];
@@ -604,20 +605,11 @@ const buildNodeJSX = (
   const props = node.props || {};
   const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
   let propsStr = cleanClass ? ` className="${escapeAttr(cleanClass)}"` : '';
-  if (includeSelectors || node.customStyleCss?.trim()) {
+  if (includeSelectors || node.customStyleCss?.trim() || (id === 'root' && node.props.pageCss)) {
     propsStr += ` data-node-id="${escapeAttr(id)}"`;
   }
   if (id === 'root' && includeSelectors && rootRef) propsStr += ' ref={codeRoot}';
-  propsStr += formatHtmlAttrsForJsx(node.htmlAttrs);
-
-  if (node.type === 'Input' && props.placeholder) {
-    propsStr += ` placeholder="${escapeAttr(props.placeholder)}"`;
-  }
-  if (node.type === 'Image' && props.src) {
-    propsStr += ` src="${escapeAttr(props.src)}" alt="${escapeAttr(
-      node.name || 'image'
-    )}"`;
-  }
+  propsStr += formatHtmlAttrsForJsx(nodeHtmlAttributes(node));
 
   const nl = pretty ? '\n' : '';
   const selfSpace = pretty ? ' ' : '';
@@ -628,26 +620,25 @@ const buildNodeJSX = (
   }
 
   if (isContainerNodeType(node.type)) {
+    const tag = containerTag(node);
     if (node.children.length === 0) {
-      return `${indent}<div${propsStr}${selfSpace}/>${nl}`;
+      return `${indent}<${tag}${propsStr}${selfSpace}/>${nl}`;
     }
     const childIndent = pretty ? `${indent}  ` : '';
     const inner = node.children
       .map((cId) => buildNodeJSX(nodes, cId, childIndent, pretty, includeSelectors))
       .join('');
-    return `${indent}<div${propsStr}>${nl}${inner}${indent}</div>${nl}`;
+    return `${indent}<${tag}${propsStr}>${nl}${inner}${indent}</${tag}>${nl}`;
   }
-  if (node.type === 'Heading') {
-    return `${indent}<h2${propsStr}>${safeContent}</h2>${nl}`;
-  }
-  if (node.type === 'Text') {
-    return `${indent}<p${propsStr}>${safeContent}</p>${nl}`;
+  if (node.type === 'Heading' || node.type === 'Text') {
+    const tag = node.type === 'Heading' ? headingTag(node) : textTag(node);
+    return `${indent}<${tag}${propsStr}>${safeContent}</${tag}>${nl}`;
   }
   if (node.type === 'Badge') {
     return `${indent}<span${propsStr}>${safeContent}</span>${nl}`;
   }
   if (node.type === 'Button') {
-    return `${indent}<button type="button"${propsStr}>${safeContent}</button>${nl}`;
+    return `${indent}<button${defaultTypeAttr(node)}${propsStr}>${safeContent}</button>${nl}`;
   }
   if (node.type === 'Input') {
     return `${indent}<input${propsStr}${selfSpace}/>${nl}`;
@@ -684,6 +675,8 @@ export const generateReactJSX = (
   const cleanDesc = seo?.description?.trim();
   const cleanCanonical = seo?.canonicalUrl?.trim();
   const codeEffect = reactCodeEffect(nodes);
+  const pageStyle = pageStyleJsx(nodes);
+  const includeSelectors = Boolean(pageStyle || codeEffect);
 
   if (formatMode === 'minified') {
     const iconImportMin =
@@ -691,6 +684,7 @@ export const generateReactJSX = (
         ? `import{${iconNames.join(',')}}from'lucide-react';`
         : '';
     const seoMinParts: string[] = [];
+    if (pageStyle) seoMinParts.push(pageStyle);
     if (cleanTitle) {
       seoMinParts.push(`<title>${escapeHtmlText(cleanTitle)}</title>`);
     }
@@ -704,7 +698,7 @@ export const generateReactJSX = (
         `<link rel="canonical" href="${escapeAttr(cleanCanonical)}"/>`
       );
     }
-    const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false, Boolean(codeEffect), true);
+    const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false, includeSelectors, Boolean(codeEffect));
     const bodyMin =
       seoMinParts.length > 0
         ? `<>${seoMinParts.join('')}${rootMarkupMin}</>`
@@ -719,6 +713,7 @@ export const generateReactJSX = (
       : '';
 
   const seoLines: string[] = [];
+  if (pageStyle) seoLines.push(`      ${pageStyle}`);
 
   if (cleanTitle) {
     seoLines.push(`      <title>${escapeHtmlText(cleanTitle)}</title>`);
@@ -735,7 +730,7 @@ export const generateReactJSX = (
   }
 
   if (seoLines.length > 0) {
-    const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true, Boolean(codeEffect), true);
+    const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true, includeSelectors, Boolean(codeEffect));
     return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n${codeEffect}  return (\n    <>\n${seoLines.join(
       '\n'
     )}\n${rootMarkup}    </>\n  );\n}\n`;
@@ -746,8 +741,8 @@ export const generateReactJSX = (
     'root',
     '    ',
     true,
-    Boolean(codeEffect),
-    true
+    includeSelectors,
+    Boolean(codeEffect)
   )}  );\n}\n`;
 };
 
