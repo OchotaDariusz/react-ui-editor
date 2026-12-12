@@ -723,6 +723,7 @@ export function applyNamedTailwindSizeToken(
 
 export interface ApplySizeClassesOptions {
   useTailwindScale?: boolean;
+  useStudioSize?: boolean;
 }
 
 /**
@@ -742,14 +743,14 @@ export function applySizeClassesToClassName(
     if (
       widthPx !== undefined &&
       widthPx !== null &&
-      WIDTH_UTILITY_RE.test(token)
+      (WIDTH_UTILITY_RE.test(token) || /^studio-size-w-\d+$/.test(token))
     ) {
       return false;
     }
     if (
       heightPx !== undefined &&
       heightPx !== null &&
-      HEIGHT_UTILITY_RE.test(token)
+      (HEIGHT_UTILITY_RE.test(token) || /^studio-size-h-\d+$/.test(token))
     ) {
       return false;
     }
@@ -761,14 +762,14 @@ export function applySizeClassesToClassName(
     const scaleMatch = options?.useTailwindScale
       ? findNearestTailwindScaleToken('w', clampedW)
       : null;
-    filtered.push(scaleMatch ? scaleMatch.token : `w-[${clampedW}px]`);
+    filtered.push(options?.useStudioSize ? `studio-size-w-${clampedW}` : scaleMatch?.token ?? `w-[${clampedW}px]`);
   }
   if (heightPx !== undefined && heightPx !== null) {
     const clampedH = Math.max(MIN_RESIZE_HEIGHT_PX, Math.round(heightPx));
     const scaleMatch = options?.useTailwindScale
       ? findNearestTailwindScaleToken('h', clampedH)
       : null;
-    filtered.push(scaleMatch ? scaleMatch.token : `h-[${clampedH}px]`);
+    filtered.push(options?.useStudioSize ? `studio-size-h-${clampedH}` : scaleMatch?.token ?? `h-[${clampedH}px]`);
   }
 
   return filtered.join(' ');

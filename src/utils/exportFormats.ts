@@ -166,6 +166,7 @@ export const generateHtmlExport = (
   options?: {
     sharedThemeCss?: string;
     bootstrapVersion?: BootstrapVersion;
+    tailwindVersion?: 'v3' | 'v4';
     semanticHtml5?: boolean;
     includeScripts?: boolean;
   }
@@ -209,12 +210,15 @@ export const generateHtmlExport = (
     );
   }
 
-  headLines.push('  <script src="https://cdn.tailwindcss.com"></script>');
   if (options?.bootstrapVersion) {
     const bsAssets = getBootstrapAssets(options.bootstrapVersion);
     headLines.push(
       `  <link rel="stylesheet" href="${escapeXmlAttr(bsAssets.cssUrl)}" data-bootstrap-version="${options.bootstrapVersion}" />`
     );
+  } else {
+    const browser = options?.tailwindVersion === 'v4'
+      ? 'https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4' : 'https://cdn.tailwindcss.com';
+    headLines.push(`  <script src="${browser}"></script>`);
   }
   if (themeCss) {
     headLines.push('  <style>');
@@ -242,7 +246,7 @@ export const generateHtmlExport = (
 
   const documentHtml = `<!DOCTYPE html>\n<html lang="pl">\n<head>\n${headLines.join(
     '\n'
-  )}\n</head>\n<body class="bg-slate-50 min-h-screen antialiased">\n${bodyMarkup}${scriptFooter}</body>\n</html>\n`;
+  )}\n</head>\n<body class="${options?.bootstrapVersion ? 'bg-light' : 'bg-slate-50 min-h-screen antialiased'}">\n${bodyMarkup}${scriptFooter}</body>\n</html>\n`;
   return options?.includeScripts === false ? documentHtml : withRuntime(documentHtml, nodes);
 };
 

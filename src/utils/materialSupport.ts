@@ -1214,13 +1214,43 @@ ${bodyHtml}${bodyScripts.join('\n')}
   return params.includeScripts ? withRuntime(documentHtml, nodes) : documentHtml;
 }
 
+export function buildSxFromSlotOverrides(
+  slotOverrides?: Record<string, string>
+): Record<string, Record<string, string>> | undefined {
+  if (!slotOverrides || Object.keys(slotOverrides).length === 0) {
+    return undefined;
+  }
+  const sx: Record<string, Record<string, string>> = {};
+  for (const [selector, ruleValue] of Object.entries(slotOverrides)) {
+    const cleanSel = selector.startsWith('&') ? selector : `& ${selector}`;
+    const decls: Record<string, string> = {};
+    for (const part of ruleValue.split(';')) {
+      const idx = part.indexOf(':');
+      if (idx > 0) {
+        const prop = part
+          .slice(0, idx)
+          .trim()
+          .replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+        const val = part.slice(idx + 1).trim();
+        if (prop && val) decls[prop] = val;
+      }
+    }
+    if (Object.keys(decls).length > 0) {
+      sx[cleanSel] = decls;
+    }
+  }
+  return Object.keys(sx).length > 0 ? sx : undefined;
+}
+
 export function generateMuiReactJsxExport(
   nodes: NodesMap,
   themeVars: ThemeVariable[],
-  pretty = true
+  pretty = true,
+  sharedCss = '',
+  snippetId?: string
 ): string {
   const usedMuiImports = new Set<string>(['Box', 'ThemeProvider', 'createTheme']);
-  const codeEffect = reactCodeEffect(nodes);
+  const codeEffect = snippetId ? '' : reactCodeEffect(nodes);
   for (const node of Object.values(nodes)) {
     const tag = node.materialMeta?.componentTag;
     if (!tag) continue;
@@ -1254,13 +1284,8 @@ export function generateMuiReactJsxExport(
       return `${indent}<div${classAttr}${attrs} dangerouslySetInnerHTML={{ __html: ${scriptJson(codeMarkup(id, node.props))} }} />`;
     }
 
-    const sxParts: string[] = [];
-    if (meta?.slotOverrides) {
-      for (const [selector, rule] of Object.entries(meta.slotOverrides)) {
-        sxParts.push(`'& ${selector}': ${rule}`);
-      }
-    }
-    const sxAttr = classAttr + attrs + (sxParts.length > 0 ? ` sx={{ ${sxParts.join(', ')} }}` : '');
+    const sx = buildSxFromSlotOverrides(meta?.slotOverrides);
+    const sxAttr = classAttr + attrs + (sx ? ` sx={${scriptJson(sx)}}` : '');
 
     if (tag === 'Button') {
       const variant = meta?.muiProps?.variant || 'contained';
@@ -1300,7 +1325,7 @@ export function generateMuiReactJsxExport(
       .join(pretty ? '\n' : '');
 
     if (tag === 'Card') {
-      return `${indent}<Card variant="${meta?.muiProps?.variant || 'elevation'}"${sxAttr}>\n${indent}  <CardContent>\n${childrenCode}\n${indent}  </CardContent>\n${indent}</Card>`;
+      return `${indent}<Card variant="${meta?.muiProps?.variant || 'elevation'}"${sxAttr}>\n${indent}  <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>\n${childrenCode}\n${indent}  </CardContent>\n${indent}</Card>`;
     }
 
     if (isContainerNodeType(node.type)) {
@@ -1319,6 +1344,10 @@ export function generateMuiReactJsxExport(
     return `${indent}<${element}${attributes}>${content}</${element}>`;
   };
 
+  if (snippetId) {
+    const snippet = renderJsxNode(snippetId, 0);
+    return pretty ? snippet : snippet.replace(/\n\s*/g, ' ').trim();
+  }
   const importList = Array.from(usedMuiImports).sort().join(', ');
   const treeCode = renderJsxNode('root', 3);
 
@@ -1327,15 +1356,15 @@ import { ${importList} } from '@mui/material';
 
 const muiTheme = createTheme({
   palette: {
-    primary: { main: '${primaryColor}' },
-    secondary: { main: '${secondaryColor}' },
+    primary: { main: ${scriptJson(primaryColor)} },
+    secondary: { main: ${scriptJson(secondaryColor)} },
   },
 });
 
 export function GeneratedMuiPage() {
 ${codeEffect}  return (
     <ThemeProvider theme={muiTheme}>
-      ${pageStyleJsx(nodes)}
+      ${sharedCss ? `<style>{${scriptJson(sharedCss)}}</style>` : ''}${pageStyleJsx(nodes)}
 ${treeCode}
     </ThemeProvider>
   );

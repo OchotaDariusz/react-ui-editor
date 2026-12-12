@@ -16,7 +16,6 @@ import {
 } from '../types/editor';
 import {
   UI_LIBRARY_CATEGORIES,
-  UI_LIBRARY_COMPONENTS,
   countBlueprintNodes,
   describeLibraryInsertTarget,
   filterLibraryComponents,
@@ -25,7 +24,13 @@ import {
 } from '../utils/uiLibrary';
 import { BlueprintThumbnailPreview } from './BlueprintThumbnailPreview';
 
+import type { BootstrapVersion, UiGraphicFramework } from '../types/editor';
+import { frameworkLibrary } from '../utils/frameworkLibrary';
+import { UI_FRAMEWORK_PROFILES } from '../utils/uiFrameworkEngine';
+
 interface LibraryPanelProps {
+  uiFramework: UiGraphicFramework;
+  bootstrapVersion: BootstrapVersion;
   nodes: NodesMap;
   selectedId: string;
   onInsertLibraryComponent: (item: UiLibraryComponent) => void;
@@ -140,7 +145,11 @@ export function LibraryPanel({
   nodes,
   selectedId,
   onInsertLibraryComponent,
+  uiFramework,
+  bootstrapVersion,
 }: LibraryPanelProps) {
+  const library = useMemo(() => frameworkLibrary(uiFramework, bootstrapVersion), [uiFramework, bootstrapVersion]);
+  const label = UI_FRAMEWORK_PROFILES[uiFramework].label;
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] =
     useState<UiLibraryCategoryId>('all');
@@ -165,11 +174,11 @@ export function LibraryPanel({
   const filteredComponents = useMemo(
     () =>
       filterLibraryComponents(
-        UI_LIBRARY_COMPONENTS,
+        library,
         activeCategory,
         searchQuery
       ),
-    [activeCategory, searchQuery]
+    [activeCategory, searchQuery, library]
   );
 
   const hasActiveFilters =
@@ -178,16 +187,16 @@ export function LibraryPanel({
   return (
     <div
       data-testid="library-panel"
-      aria-label="Component Library — biblioteka bloków Tailwind"
+      aria-label={label + " · Component Library"}
       className="p-3.5 flex-1 overflow-y-auto space-y-3"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-[11px] font-bold text-slate-700 dark:text-slate-200 tracking-wide truncate">
-            Component Library
+            {label}
           </h2>
           <p className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
-            Galeria bloków Tailwind · przeciągnij lub wstaw
+            Przeciągnij lub wstaw
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -195,7 +204,7 @@ export function LibraryPanel({
             data-testid="library-result-count"
             className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap"
           >
-            {filteredComponents.length} / {UI_LIBRARY_COMPONENTS.length}
+            {filteredComponents.length} / {library.length}
           </span>
           <div
             role="group"
@@ -289,7 +298,7 @@ export function LibraryPanel({
         aria-label="Kategorie Component Library"
         className="flex flex-wrap gap-1 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
       >
-        {UI_LIBRARY_CATEGORIES.map((category) => {
+        {UI_LIBRARY_CATEGORIES.filter(category => category.id === 'all' || library.some(item => item.category === category.id)).map((category) => {
           const isActive = activeCategory === category.id;
           return (
             <button

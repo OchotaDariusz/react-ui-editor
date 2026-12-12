@@ -11,6 +11,7 @@ import type {
   BootstrapVersion, ExportFormat, NodesMap, TailwindVersion, TargetFramework,
   ThemeMode, UiGraphicFramework, ViewportMode,
 } from '../types/editor';
+import { UI_FRAMEWORK_PROFILES } from '../utils/uiFrameworkEngine';
 import { ZOOM_LEVELS } from '../utils/editorLogic';
 import { searchNodesByName } from '../utils/layerSearch';
 
@@ -251,7 +252,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
               active={responsivePreview && !showCode} onClick={onToggleResponsivePreview} />
           </div>
           <span className="studio-toolbar-divider" />
-          <div className="studio-tool-group" role="group" aria-label="Powiększenie płótna">
+          <div className="studio-tool-group studio-zoom-tools" role="group" aria-label="Powiększenie płótna">
             <ToolButton icon={ZoomOut} label="Oddal płótno" disabled={showCode || responsivePreview || zoom <= ZOOM_LEVELS[0]} onClick={onZoomOut} />
             <button type="button" className="studio-tool studio-zoom" title="Resetuj powiększenie do 100%"
               aria-label="Resetuj powiększenie do 100%" disabled={showCode || responsivePreview} onClick={onResetZoom}>
@@ -262,9 +263,11 @@ export function EditorToolbar(props: EditorToolbarProps) {
         </div>
 
         <div className="studio-tool-group">
-          <ToolButton icon={Settings2} label="Ustawienia płótna i frameworka" data-studio-trigger
+          <ToolButton icon={Settings2} label="Ustawienia płótna i frameworka" data-studio-trigger data-testid="framework-settings"
             aria-expanded={popover === 'settings'} aria-controls="studio-settings" active={popover === 'settings'}
-            onClick={() => togglePopover('settings')}><span className="studio-wide-label">Ustawienia</span></ToolButton>
+            onClick={() => togglePopover('settings')}><span className="studio-framework-name">{UI_FRAMEWORK_PROFILES[uiFramework].shortLabel}</span>
+              <span className="studio-framework-initials">{UI_FRAMEWORK_PROFILES[uiFramework].badge}</span>
+              <ChevronDown size={12} /></ToolButton>
           <ToolButton icon={rightSidebarCollapsed ? PanelRightOpen : PanelRightClose}
             label={rightSidebarCollapsed ? 'Pokaż Inspektor' : 'Ukryj Inspektor'} data-testid="toggle-right-sidebar-btn"
             aria-expanded={!rightSidebarCollapsed} onClick={onToggleRightSidebar} />
@@ -294,19 +297,33 @@ export function EditorToolbar(props: EditorToolbarProps) {
           <button type="button" className="studio-menu-item" data-testid="toggle-rulers-btn" aria-pressed={showRulers} disabled={showCode || responsivePreview} onClick={onToggleRulers}>
             <Ruler size={16} />Linijki pikselowe<span className="studio-menu-trailing">{showRulers ? <Check size={15} /> : '—'}</span>
           </button>
+          <div className="studio-compact-tools">
+            <button type="button" className="studio-menu-item" onClick={() => setPopover('search')}><Search size={16}/>Szukaj warstw</button>
+            <button type="button" className="studio-menu-item" aria-pressed={multiSelectMode} disabled={!editing} onClick={onToggleMultiSelect}><ListChecks size={16}/>Wybierz wiele {multiSelectMode && <Check size={14}/>}</button>
+            <div className="studio-setting-options">
+              <button type="button" className="studio-tool" onClick={onZoomOut}>−</button>
+              <button type="button" className="studio-tool" onClick={onResetZoom}>{Math.round(zoom * 100)}%</button>
+              <button type="button" className="studio-tool" onClick={onZoomIn}>+</button>
+            </div>
+          </div>
           <div className="studio-menu-divider" />
-          <p className="studio-popover-heading">System graficzny</p>
+          <p className="studio-popover-heading">Framework projektu</p>
           <div role="group" className="studio-setting-options" data-testid="ui-graphic-framework-selector" aria-label="System graficzny UI">
             {([
               ['tailwind', `Tailwind ${tailwindVersion}`],
               ['bootstrap', `Bootstrap ${bootstrapVersion === '4.6.2' ? '4' : '5'}`],
               ['material', 'Material UI'],
+              ['shadcn', 'shadcn/ui'],
             ] as const).map(([id, label]) => (
               <button type="button" key={id} className="studio-tool" aria-pressed={uiFramework === id}
-                data-testid={`ui-framework-option-${id}`} onClick={() => onChangeUiFramework(id)}>{label}</button>
+                data-testid={`ui-framework-option-${id}`} onClick={() => runAction(() => onChangeUiFramework(id))}>
+                <span className="studio-system-mark" aria-hidden="true">{UI_FRAMEWORK_PROFILES[id].badge}</span>
+                {label}
+                {uiFramework === id && <Check size={13} className="ml-auto" />}
+              </button>
             ))}
           </div>
-          <p className="studio-settings-hint">Zmiana systemu konwertuje komponenty na płótnie.</p>
+          <p className="studio-settings-hint">Wybór zmieni komponenty i domyślne style całej strony. Cofnij zmianę przez Ctrl+Z.</p>
           <p className="studio-popover-heading">Format kodu</p>
           <div role="group" className="studio-setting-options" data-testid="framework-selector" aria-label="Docelowy framework UI">
             {(['react', 'html5'] as const).map((id) => (

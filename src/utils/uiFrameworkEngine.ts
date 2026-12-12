@@ -8,6 +8,8 @@ import type {
   UiGraphicFramework,
 } from '../types/editor';
 
+import { SHADCN_THEME_VARS, toShadcnNode } from './shadcn';
+
 export const UI_GRAPHIC_FRAMEWORK_STORAGE_KEY =
   'react_ui_editor_graphic_framework_v1';
 
@@ -29,6 +31,13 @@ export const UI_FRAMEWORK_PROFILES: Record<
   UiGraphicFramework,
   UiFrameworkProfile
 > = {
+  shadcn: {
+    id: 'shadcn', label: 'shadcn/ui', shortLabel: 'shadcn/ui', badge: 'SC',
+    tagline: 'Editable React components',
+    description: 'Komponenty React z własnym kodem, tokenami kolorów i stylami Tailwind.',
+    primaryColor: '#18181b', secondaryColor: '#f4f4f5', surfaceColor: '#ffffff',
+    textColor: '#09090b', defaultThemeVars: SHADCN_THEME_VARS,
+  },
   tailwind: {
     id: 'tailwind',
     label: 'Tailwind CSS',
@@ -148,7 +157,7 @@ export const UI_FRAMEWORK_PROFILES: Record<
     label: 'Material UI',
     shortLabel: 'Material UI',
     badge: 'MUI',
-    tagline: 'MUI v9 & Google Material Design 3',
+    tagline: 'Material UI v9',
     description:
       'Komponenty @mui/material (Button, Card, Chip, TextField, Alert, Switch) oraz tokeny Material Design 3 z żywym ThemeProviderem na płótnie.',
     primaryColor: '#1976d2',
@@ -206,7 +215,7 @@ export function loadSavedUiGraphicFramework(): UiGraphicFramework {
   try {
     if (typeof localStorage === 'undefined') return 'tailwind';
     const raw = localStorage.getItem(UI_GRAPHIC_FRAMEWORK_STORAGE_KEY);
-    if (raw === 'tailwind' || raw === 'bootstrap' || raw === 'material') {
+    if (raw === 'shadcn' || raw === 'tailwind' || raw === 'bootstrap' || raw === 'material') {
       return raw;
     }
   } catch {
@@ -234,6 +243,7 @@ export function formatActiveFrameworkBadge(
     enableMd3?: boolean;
   }
 ): string {
+  if (uiFramework === 'shadcn') return 'shadcn/ui';
   if (uiFramework === 'bootstrap') {
     return `Bootstrap ${options.bootstrapVersion === '4.6.2' ? '4.6' : '5.2'}`;
   }
@@ -252,6 +262,7 @@ const MATERIAL_CLASS_REGEX =
 export function detectNodeGraphicFramework(
   node: EditorNode
 ): UiGraphicFramework {
+  if (node.sourceLibrary === 'shadcn') return 'shadcn';
   if (
     node.sourceLibrary === 'mui-v9' ||
     node.sourceLibrary === 'md2' ||
@@ -295,6 +306,7 @@ export function summarizeCanvasFrameworks(
   activeFramework: UiGraphicFramework
 ): CanvasFrameworkSummary {
   const counts: Record<UiGraphicFramework, number> = {
+    shadcn: 0,
     tailwind: 0,
     bootstrap: 0,
     material: 0,
@@ -302,7 +314,7 @@ export function summarizeCanvasFrameworks(
 
   let totalNodes = 0;
   for (const [id, node] of Object.entries(nodes)) {
-    if (id === 'root' || !node) continue;
+    if (id === 'root' || !node || node.type === 'CodeBlock') continue;
     totalNodes += 1;
     const detected = detectNodeGraphicFramework(node);
     counts[detected] += 1;
@@ -314,7 +326,7 @@ export function summarizeCanvasFrameworks(
 
   let dominantFramework: UiGraphicFramework = activeFramework;
   let maxCount = -1;
-  for (const fw of ['tailwind', 'bootstrap', 'material'] as const) {
+  for (const fw of ['tailwind', 'bootstrap', 'material', 'shadcn'] as const) {
     if (counts[fw] > maxCount) {
       maxCount = counts[fw];
       dominantFramework = fw;
@@ -334,6 +346,7 @@ export function summarizeCanvasFrameworks(
     statusLabel = `Spójny: 100% ${UI_FRAMEWORK_PROFILES[activeFramework].label} (${totalNodes}/${totalNodes} warstw)`;
   } else if (isMixed) {
     const parts: string[] = [];
+    if (counts.shadcn) parts.push(`${counts.shadcn} shadcn/ui`);
     if (counts.tailwind > 0) parts.push(`${counts.tailwind} Tailwind`);
     if (counts.bootstrap > 0) parts.push(`${counts.bootstrap} Bootstrap`);
     if (counts.material > 0) parts.push(`${counts.material} Material UI`);
@@ -361,7 +374,7 @@ export interface FrameworkConversionOptions {
 function isHorizontalContainer(node: EditorNode): boolean {
   const cls = node.props?.className || '';
   return (
-    /\bflex-row\b/.test(cls) ||
+    /(?:^|\s)(?:flex-row|studio-row)(?:\s|$)/.test(cls) ||
     /\bd-flex\b/.test(cls) && !/\bflex-col\b/.test(cls) && !/\bflex-column\b/.test(cls)
   );
 }
@@ -371,7 +384,7 @@ function isSecondaryOrOutlineButton(node: EditorNode): {
   isOutline: boolean;
 } {
   const cls = node.props?.className || '';
-  const variant = node.variant || '';
+  const variant = node.htmlAttrs?.['data-variant'] || node.variant || '';
   const muiVariant = String(node.materialMeta?.muiProps?.variant || '');
   const muiColor = String(node.materialMeta?.muiProps?.color || '');
 
@@ -390,13 +403,14 @@ function isSecondaryOrOutlineButton(node: EditorNode): {
   return { isSecondary, isOutline };
 }
 
-export function convertSingleNodeToFramework(
+function convertPresentation(
   node: EditorNode,
   targetFramework: UiGraphicFramework,
   options: FrameworkConversionOptions,
   allNodes?: NodesMap
 ): EditorNode {
-  if (node.locked || node.type === 'CodeBlock') return node;
+  if (node.type === 'CodeBlock') return node;
+  if (targetFramework === 'shadcn') return toShadcnNode(node);
 
   const isRoot = node.id === 'root';
   const bsSource: LibrarySourceId =
@@ -413,7 +427,7 @@ export function convertSingleNodeToFramework(
         props: {
           ...node.props,
           className:
-            'p-8 bg-slate-50 min-h-full flex flex-col gap-6 font-sans text-slate-900',
+            'p-4 md:p-8 bg-slate-50 min-h-full flex flex-col gap-6 font-sans text-slate-900',
         },
       };
     }
@@ -429,7 +443,7 @@ export function convertSingleNodeToFramework(
         break;
       case 'Grid':
         nextClassName =
-          'grid grid-cols-2 gap-4 p-4 bg-white rounded-xl border border-slate-200';
+          'grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-white rounded-xl border border-slate-200';
         break;
       case 'Heading':
         nextClassName = 'text-2xl font-bold text-slate-900 tracking-tight';
@@ -482,7 +496,7 @@ export function convertSingleNodeToFramework(
         props: {
           ...node.props,
           className:
-            'container-fluid p-4 bg-light min-h-full flex flex-col gap-4 font-sans text-slate-900',
+            'container-fluid p-3 p-md-4 bg-light d-flex flex-column studio-page',
         },
       };
     }
@@ -493,11 +507,11 @@ export function convertSingleNodeToFramework(
     switch (node.type) {
       case 'Container':
         nextClassName = horizontal
-          ? 'd-flex flex-row flex-wrap align-items-center gap-2 pt-2'
-          : 'card shadow-sm p-4 bg-white flex flex-col gap-3';
+          ? 'd-flex flex-row flex-wrap align-items-center studio-row pt-2'
+          : 'card shadow-sm p-3 p-md-4 bg-white d-flex flex-column studio-stack';
         break;
       case 'Grid':
-        nextClassName = 'row g-3 p-3 bg-white border rounded shadow-xs';
+        nextClassName = 'studio-grid p-3 bg-white border rounded shadow-sm';
         break;
       case 'Heading':
         nextClassName = isBs4
@@ -518,14 +532,14 @@ export function convertSingleNodeToFramework(
       }
       case 'Badge':
         nextClassName = isBs4
-          ? 'badge badge-pill badge-primary w-fit'
-          : 'badge rounded-pill bg-primary w-fit';
+          ? 'badge badge-pill badge-primary align-self-start'
+          : 'badge rounded-pill bg-primary align-self-start';
         break;
       case 'Input':
-        nextClassName = 'form-control max-w-xs';
+        nextClassName = 'form-control';
         break;
       case 'Image':
-        nextClassName = 'img-fluid rounded shadow-sm border max-w-md';
+        nextClassName = 'img-fluid rounded shadow-sm border';
         break;
       default:
         break;
@@ -551,7 +565,7 @@ export function convertSingleNodeToFramework(
       props: {
         ...node.props,
         className:
-          'p-8 bg-slate-50/90 min-h-full flex flex-col gap-6 font-sans text-slate-900',
+          'studio-page',
       },
     };
   }
@@ -571,7 +585,7 @@ export function convertSingleNodeToFramework(
           materialMeta: undefined,
           props: {
             ...node.props,
-            className: 'flex flex-row flex-wrap items-center gap-3 pt-2',
+            className: 'studio-row',
           },
         };
       }
@@ -587,7 +601,7 @@ export function convertSingleNodeToFramework(
         },
         props: {
           ...node.props,
-          className: 'w-full',
+          className: 'studio-card',
         },
       };
     }
@@ -599,7 +613,7 @@ export function convertSingleNodeToFramework(
         props: {
           ...node.props,
           className:
-            'grid grid-cols-2 gap-4 p-4 bg-white rounded-2xl shadow-sm border border-slate-200',
+            'studio-grid',
         },
       };
     case 'Heading':
@@ -609,7 +623,7 @@ export function convertSingleNodeToFramework(
         materialMeta: undefined,
         props: {
           ...node.props,
-          className: 'text-2xl font-semibold text-slate-900 tracking-tight',
+          className: 'studio-heading',
         },
       };
     case 'Text':
@@ -619,7 +633,7 @@ export function convertSingleNodeToFramework(
         materialMeta: undefined,
         props: {
           ...node.props,
-          className: 'text-sm text-slate-600 leading-relaxed',
+          className: 'studio-body',
         },
       };
     case 'Button': {
@@ -637,7 +651,7 @@ export function convertSingleNodeToFramework(
         },
         props: {
           ...node.props,
-          className: 'w-fit',
+          className: 'studio-inline',
         },
       };
     }
@@ -655,7 +669,7 @@ export function convertSingleNodeToFramework(
         },
         props: {
           ...node.props,
-          className: 'w-fit',
+          className: 'studio-inline',
         },
       };
     case 'Input':
@@ -673,7 +687,7 @@ export function convertSingleNodeToFramework(
         },
         props: {
           ...node.props,
-          className: 'w-full max-w-xs',
+          className: 'studio-field',
         },
       };
     case 'Image':
@@ -684,15 +698,51 @@ export function convertSingleNodeToFramework(
         props: {
           ...node.props,
           className:
-            'w-full max-w-md h-48 object-cover rounded-2xl shadow-md border border-slate-200',
+            'studio-media',
         },
       };
     default:
       return {
         ...node,
         sourceLibrary: 'mui-v9',
+        materialMeta: undefined,
+        props: { ...node.props, className: '' },
       };
   }
+}
+
+export function frameworkSource(framework: UiGraphicFramework, version: BootstrapVersion): LibrarySourceId {
+  if (framework === 'bootstrap') return version === '4.6.2' ? 'bootstrap-4.6.2' : 'bootstrap-5.2.3';
+  return framework === 'material' ? 'mui-v9' : framework;
+}
+
+export function convertSingleNodeToFramework(
+  node: EditorNode,
+  target: UiGraphicFramework,
+  options: FrameworkConversionOptions,
+  nodes?: NodesMap
+): EditorNode {
+  if (node.type === 'CodeBlock') return node;
+  const source = frameworkSource(target, options.bootstrapVersion);
+  if (node.sourceLibrary === source && (target === 'material' || !node.materialMeta)) return node;
+  let input = node;
+  if (node.sourceLibrary === 'shadcn' && target !== 'shadcn') {
+    const attrs = { ...node.htmlAttrs };
+    delete attrs['data-slot'];
+    delete attrs['data-variant'];
+    input = { ...node, htmlAttrs: Object.keys(attrs).length ? attrs : undefined };
+    if (node.htmlAttrs?.['data-variant']) input.variant = node.htmlAttrs['data-variant'];
+  }
+  const output = convertPresentation(input, target, options, nodes);
+  const responsive = node.props.className?.split(/\s+/).filter(token =>
+    /^studio-(phone|base|md|lg|size)-/.test(token)
+  ) ?? [];
+  if (responsive.length || node.type === 'Icon') {
+    const classes = node.type === 'Icon' && target !== 'tailwind' && target !== 'shadcn'
+      ? '' : output.props.className;
+    return { ...output, props: { ...output.props, className: [classes, ...responsive].filter(Boolean).join(' ') } };
+  }
+  return output;
 }
 
 export function convertCanvasTreeToFramework(
@@ -737,37 +787,21 @@ export function adaptNewlyCreatedNodesToFramework(
   activeFramework: UiGraphicFramework,
   options: FrameworkConversionOptions
 ): NodesMap {
-  if (activeFramework === 'tailwind') {
-    return nextNodes;
-  }
-
-  let changed = false;
-  const adapted: NodesMap = { ...nextNodes };
-
+  let result = nextNodes;
+  const library = frameworkSource(activeFramework, options.bootstrapVersion);
   for (const [id, node] of Object.entries(nextNodes)) {
-    if (id === 'root' || prevNodes[id] || !node) continue;
-    // Only auto-convert newly created default Tailwind nodes (preserve explicit library inserts)
-    if (node.sourceLibrary && node.sourceLibrary !== 'tailwind') {
-      continue;
-    }
-    adapted[id] = convertSingleNodeToFramework(
-      node,
-      activeFramework,
-      options,
-      nextNodes
-    );
-    changed = true;
+    if (!node || node === prevNodes[id] || node.type === 'CodeBlock') continue;
+    if (node.sourceLibrary === library && (activeFramework === 'material' || !node.materialMeta)) continue;
+    const native = (!node.sourceLibrary || node.sourceLibrary === 'imported-web') && !node.materialMeta && activeFramework === 'tailwind';
+    const adapted = native ? { ...node, sourceLibrary: library }
+      : convertSingleNodeToFramework(node, activeFramework, options, nextNodes);
+    if (result === nextNodes) result = { ...nextNodes };
+    result[id] = adapted;
   }
-
-  return changed ? adapted : nextNodes;
+  return result;
 }
 
-/**
- * Generates scoped CSS rules for `[data-canvas-artboard="true"]` so that
- * Bootstrap 4/5 classes (.btn, .btn-primary, .card, .alert, .badge, .form-control, .row, .col-*)
- * and Material Web / MD2 classes (.mdc-button, .mdc-card) render authentically
- * right on the live editable canvas without leaking into the surrounding Studio UI.
- */
+/** Bootstrap styles are mounted only for the active Bootstrap project. */
 export function buildCanvasFrameworkScopedCss(
   bootstrapVersion: BootstrapVersion,
   themeVars: ThemeVariable[] = []
@@ -1011,31 +1045,34 @@ export function buildCanvasFrameworkScopedCss(
   font-weight: 400;
 }
 [data-canvas-artboard="true"] .row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 1rem;
+}
+[data-canvas-artboard="true"] .row > [data-node-id] {
+  width: 100%;
+  min-width: 0;
+  padding-inline: .5rem;
+}
+[data-canvas-artboard="true"] .flex-column { flex-direction: column; }
+[data-canvas-artboard="true"] .align-self-start { align-self: flex-start; }
+[data-canvas-artboard="true"] .img-fluid { max-width: 100%; height: auto; }
+[data-canvas-artboard="true"] .container-fluid { width: 100%; }
+[data-canvas-artboard="true"] .vstack { display: flex; flex-direction: column; }
+[data-canvas-artboard="true"] .hstack, [data-canvas-artboard="true"] .input-group { display: flex; align-items: center; }
+[data-canvas-artboard="true"] .text-bg-primary { background: var(--bs-primary); color: white; }
+[data-canvas-artboard="true"] .alert-primary { background: #cfe2ff; border-color: #b6d4fe; color: #084298; }
+[data-canvas-artboard="true"] .collapse.show { visibility: visible; }
+[data-canvas-artboard="true"] .accordion-button { display: block; width: 100%; text-align: left; background: #e7f1ff; color: var(--bs-primary); }
+[data-canvas-artboard="true"] :is(.accordion-button,.accordion-body) { padding: 1rem; border: 1px solid #dee2e6; }
+[data-canvas-artboard="true"] .p-3 { padding: 1rem; }
+[data-canvas-artboard="true"] .p-4 { padding: 1.5rem; }
+[data-canvas-artboard="true"] .gap-3 { gap: 1rem; }
+@container studio-canvas (min-width: 768px) {
+  [data-canvas-artboard="true"] .row > .col-md-6 { width: 50%; }
+  [data-canvas-artboard="true"] .row > .col-md-4 { width: 33.333333%; }
+  [data-canvas-artboard="true"] .p-md-4 { padding: 1.5rem; }
 }
 
-/* Scoped Material Components (MD2 / MD3 fallback classes) */
-[data-canvas-artboard="true"] .mdc-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 16px;
-  height: 36px;
-  font-size: 0.875rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  border-radius: 4px;
-  background-color: ${primary};
-  color: #ffffff;
-  width: fit-content;
-}
-[data-canvas-artboard="true"] .mdc-card {
-  background-color: #ffffff;
-  border-radius: 12px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
-  padding: 16px;
-}
 `.trim();
 }

@@ -1,6 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildResponsiveCanvasCss, canvasClassName, containerCondition, isResponsiveClass, type CanvasCssRule } from './responsiveCanvas';
+import { buildResponsiveCanvasCss, canvasClassName, canvasPageCss, containerCondition, isResponsiveClass, type CanvasCssRule } from './responsiveCanvas';
+import { horizontalOverflow, PHONE_WIDTHS, rotatedPhoneWidth } from './responsiveCanvasDevices';
+
+test('phone presets rotate reversibly and leave custom widths alone', () => {
+  for (const { portrait, landscape } of PHONE_WIDTHS) {
+    assert.equal(rotatedPhoneWidth(portrait), landscape);
+    assert.equal(rotatedPhoneWidth(landscape), portrait);
+  }
+  assert.equal(rotatedPhoneWidth(401), undefined);
+  assert.equal(rotatedPhoneWidth(1024), undefined);
+});
+
+test('overflow uses design pixels on both edges and ignores hidden or fitting layers', () => {
+  const canvas = { left: 40, right: 235 };
+  assert.equal(horizontalOverflow(canvas, { left: 40, right: 250 }, 390), 30);
+  assert.equal(horizontalOverflow(canvas, { left: 20, right: 80 }, 390), 40);
+  assert.equal(horizontalOverflow(canvas, { left: 45, right: 235 }, 390), 0);
+  assert.equal(horizontalOverflow(canvas, { left: 0, right: 0 }, 390), 0);
+  assert.equal(horizontalOverflow({ left: 0, right: 0 }, canvas, 390), 0);
+});
+
+test('page CSS follows the artboard width, including nested media queries and scopes', () => {
+  const css = '@scope ([data-node-id="root"]) { @media (max-width: 430px) { .card { gap: 8px; } @media screen and (min-width: 360px) and (hover: hover) { .title { color: red } } } }';
+  const preview = canvasPageCss(css);
+  assert.ok(preview.startsWith('@scope ([data-node-id="root"]) { @container studio-canvas (max-width: 430px)'));
+  assert.match(preview, /@media screen and \(hover: hover\)/);
+  assert.match(preview, /@container studio-canvas \(min-width: 360px\)/);
+  assert.match(preview, /\.card \{ gap: 8px; \}/);
+  assert.match(preview, /\.title \{ color: red \}/);
+  assert.ok(!css.includes('@container'));
+});
+
+test('page CSS leaves comments and quoted media-like text intact', () => {
+  const css = '/* @media (max-width: 320px) {} */ p::before { content: "@media (width > 30rem)"; }';
+  assert.equal(canvasPageCss(css), css);
+  assert.match(canvasPageCss('@media print { p { display: none; } }'), /@media print/);
+});
 
 test('only viewport variants receive canvas aliases, including stacked states', () => {
   assert.equal(canvasClassName('grid md:grid-cols-2 lg:hover:p-8 hover:bg-blue-500'), 'grid studio-md:grid-cols-2 studio-lg:hover:p-8 hover:bg-blue-500');

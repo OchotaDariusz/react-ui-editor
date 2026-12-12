@@ -4,6 +4,7 @@ import type { NodesUpdater } from '../utils/editorHistory';
 import { isNodeLockedInTree } from '../utils/alignAndLock';
 import { reconcilePage, serializePage, sourceNodeAt, type PageSource } from '../utils/pageSource';
 import { SourceError, validatePageCss } from '../utils/pageSyntax';
+import { bindSourceNodes } from '../utils/projectStyle';
 
 type Language = 'html' | 'css';
 interface Draft {
@@ -42,7 +43,7 @@ export function usePageSource(
       let synced = state.synced;
       if (language === 'html') {
         const result = reconcilePage(nodes, draft.value);
-        next = result.nodes;
+        next = bindSourceNodes(nodes, result.nodes);
         synced = { html: draft.value, ranges: result.ranges, canonical: serializePage(next).html };
       } else {
         validatePageCss(draft.value);

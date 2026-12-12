@@ -26,6 +26,7 @@ export interface NodeComment {
 
 export type LibrarySourceId =
   | 'tailwind'
+  | 'shadcn'
   | 'bootstrap-4.6.2'
   | 'bootstrap-5.2.3'
   | 'mui-v9'
@@ -42,6 +43,8 @@ export interface MaterialNodeMeta {
 }
 
 export interface EditorNode {
+  /** Stored on the page root so framework and palette follow undo and redo. */
+  projectStyle?: ProjectStyle;
   id: string;
   type: NodeType;
   name: string;
@@ -195,7 +198,13 @@ export type ThemeMode = 'light' | 'dark';
 
 export type TargetFramework = 'react' | 'html5';
 
-export type UiGraphicFramework = 'tailwind' | 'bootstrap' | 'material';
+export type UiGraphicFramework = 'tailwind' | 'bootstrap' | 'material' | 'shadcn';
+
+export interface ProjectStyle {
+  uiFramework: UiGraphicFramework;
+  bootstrapVersion: BootstrapVersion;
+  themeVars: ThemeVariable[];
+}
 
 export interface SavedProjectRecord {
   id: string;

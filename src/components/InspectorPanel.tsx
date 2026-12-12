@@ -62,7 +62,7 @@ import type { DesignLintIssue } from '../utils/designLint';
 import { readStoredString, writeStoredString } from '../utils/storage';
 import type { StyleClipboardPayload } from '../utils/studioEnhancements';
 import { isNodeLockedInTree } from '../utils/alignAndLock';
-import { detectNodeGraphicFramework } from '../utils/uiFrameworkEngine';
+import { UI_FRAMEWORK_PROFILES } from '../utils/uiFrameworkEngine';
 import {
   ALIGN_ITEMS_CLASSES,
   BORDER_RADIUS_CLASSES,
@@ -142,10 +142,6 @@ interface InspectorPanelProps {
   onChangeTailwindVersion: (version: TailwindVersion) => void;
   bootstrapVersion: BootstrapVersion;
   onChangeBootstrapVersion: (version: BootstrapVersion) => void;
-  enableMd2: boolean;
-  onToggleEnableMd2: (enabled: boolean) => void;
-  enableMd3: boolean;
-  onToggleEnableMd3: (enabled: boolean) => void;
   sharedThemeCss: string;
   onChangeSharedThemeCss: (nextCss: string) => void;
   onUpdateNodeCustomCss: (nodeId: string, nextCss: string) => void;
@@ -155,17 +151,13 @@ interface InspectorPanelProps {
   ) => void;
   onSetNodeHtmlAttr: (nodeId: string, attrName: string, attrValue: string) => void;
   onRemoveNodeHtmlAttr: (nodeId: string, attrName: string) => void;
-  onInsertBlueprint: (blueprint: NodeBlueprint, label: string) => void;
   targetFramework: TargetFramework;
   globalAnimationsEnabled: boolean;
   onToggleGlobalAnimations: () => void;
   styleClipboard: StyleClipboardPayload | null;
   onCopyStyle: () => void;
   onPasteStyle: () => void;
-  uiFramework?: UiGraphicFramework;
-  onChangeUiFramework?: (framework: UiGraphicFramework) => void;
-  onConvertCanvasToFramework?: (framework: UiGraphicFramework) => void;
-  onConvertSelectedNodeToFramework?: (framework: UiGraphicFramework) => void;
+  uiFramework: UiGraphicFramework;
   responsiveViewport?: ViewportMode;
   onChangeResponsiveViewport?: (viewport: ViewportMode) => void;
 }
@@ -379,27 +371,19 @@ export function InspectorPanel({
   onChangeTailwindVersion,
   bootstrapVersion,
   onChangeBootstrapVersion,
-  enableMd2,
-  onToggleEnableMd2,
-  enableMd3,
-  onToggleEnableMd3,
   sharedThemeCss,
   onChangeSharedThemeCss,
   onUpdateNodeCustomCss,
   onUpdateNodeMaterialMeta,
   onSetNodeHtmlAttr,
   onRemoveNodeHtmlAttr,
-  onInsertBlueprint,
   targetFramework,
   globalAnimationsEnabled,
   onToggleGlobalAnimations,
   styleClipboard,
   onCopyStyle,
   onPasteStyle,
-  uiFramework = 'tailwind',
-  onChangeUiFramework,
-  onConvertCanvasToFramework,
-  onConvertSelectedNodeToFramework,
+  uiFramework,
   responsiveViewport,
   onChangeResponsiveViewport,
 }: InspectorPanelProps) {
@@ -415,6 +399,8 @@ export function InspectorPanel({
     useTemporaryFlag(1800);
   const [copiedStyleNotice, triggerCopiedStyleNotice] = useTemporaryFlag(1600);
   const [pastedStyleNotice, triggerPastedStyleNotice] = useTemporaryFlag(1600);
+  const usesUtilities = uiFramework === 'tailwind' || uiFramework === 'shadcn';
+  const activeTab = !usesUtilities && inspectorTab === 'grid-layout' ? 'properties' : inspectorTab;
   const [bulkCustomClasses, setBulkCustomClasses] = useState('');
 
   useEffect(() => {
@@ -518,7 +504,7 @@ export function InspectorPanel({
   return (
     <aside
       data-testid="inspector-sidebar"
-      className="w-[356px] bg-white border-l border-slate-200 flex flex-col shrink-0 z-20"
+      className="w-[356px] max-w-full min-w-0 bg-white border-l border-slate-200 flex flex-col shrink-0 z-20"
     >
       <div className="h-14 px-3.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -554,9 +540,9 @@ export function InspectorPanel({
         aria-label="Tryb inspektora"
         className="grid grid-cols-3 p-1.5 gap-1 border-b border-slate-100 bg-slate-50/70 shrink-0"
       >
-        {INSPECTOR_TABS.map((tab) => {
+        {INSPECTOR_TABS.filter(tab => tab.id !== 'grid-layout' || usesUtilities).map((tab) => {
           const Icon = tab.icon;
-          const isActive = inspectorTab === tab.id;
+          const isActive = activeTab === tab.id;
           return (
             <button
               key={tab.id}
@@ -579,19 +565,18 @@ export function InspectorPanel({
           );
         })}
       </div>
-
       {inspectorTab === 'shortcuts' ? (
         <KeyboardShortcutsPanel
           isFloatingModalOpen={showShortcutsModal}
           onOpenFloatingModal={onToggleShortcutsModal}
         />
-      ) : inspectorTab === 'export-preview' ? (
+      ) : activeTab === 'export-preview' ? (
         <ExportPreviewPanel
           nodes={nodes}
           selectedIds={activeIds}
           targetFramework={targetFramework}
         />
-      ) : inspectorTab === 'grid-layout' ? (
+      ) : activeTab === 'grid-layout' ? (
         <GridLayoutPanel
           selectedId={selectedId}
           selectedNode={selectedNode}
@@ -607,19 +592,15 @@ export function InspectorPanel({
       ) : inspectorTab === 'custom-styles' ? (
         <CustomStylesPanel
           selectedId={selectedId}
+          key={uiFramework}
           selectedNode={selectedNode}
           isMultiSelect={isMultiSelect}
           nodes={nodes}
           themeVars={themeVars}
-          seoMetadata={seoMetadata}
           tailwindVersion={tailwindVersion}
           onChangeTailwindVersion={onChangeTailwindVersion}
           bootstrapVersion={bootstrapVersion}
           onChangeBootstrapVersion={onChangeBootstrapVersion}
-          enableMd2={enableMd2}
-          onToggleEnableMd2={onToggleEnableMd2}
-          enableMd3={enableMd3}
-          onToggleEnableMd3={onToggleEnableMd3}
           sharedThemeCss={sharedThemeCss}
           onChangeSharedThemeCss={onChangeSharedThemeCss}
           onUpdateNodeClass={(nextClassName) =>
@@ -628,10 +609,7 @@ export function InspectorPanel({
           onUpdateNodeCustomCss={onUpdateNodeCustomCss}
           onUpdateNodeMaterialMeta={onUpdateNodeMaterialMeta}
           onUpdateThemeVar={onUpdateThemeVar}
-          onInsertBlueprint={onInsertBlueprint}
           uiFramework={uiFramework}
-          onChangeUiFramework={onChangeUiFramework}
-          onConvertCanvasToFramework={onConvertCanvasToFramework}
         />
       ) : inspectorTab === 'devtools' ? (
         <DevToolsPanel
@@ -698,8 +676,69 @@ export function InspectorPanel({
             </div>
           )}
 
-          {!isMultiSelect && selectedNode && detectNodeGraphicFramework(selectedNode) === 'tailwind' && (
+          {!isMultiSelect &&
+            selectedNode &&
+            ['Heading', 'Text', 'Button', 'Badge'].includes(
+              selectedNode.type
+            ) && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="inspector-node-content"
+                  className="block text-[11px] font-bold text-slate-500 tracking-wide"
+                >
+                  Treść
+                </label>
+                <textarea
+                  id="inspector-node-content"
+                  rows={2}
+                  value={selectedNode.content || ''}
+                  onChange={(e) => onUpdateNode('content', e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white resize-none"
+                />
+              </div>
+            )}
+
+          {!isMultiSelect && selectedNode?.type === 'Input' && (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="inspector-node-placeholder"
+                className="block text-[11px] font-bold text-slate-500 tracking-wide"
+              >
+                Placeholder
+              </label>
+              <input
+                id="inspector-node-placeholder"
+                type="text"
+                value={selectedNode.props.placeholder || ''}
+                onChange={(e) =>
+                  onUpdateNode('placeholder', e.target.value, true)
+                }
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+              />
+            </div>
+          )}
+
+          {!isMultiSelect && selectedNode?.type === 'Image' && (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="inspector-node-src"
+                className="block text-[11px] font-bold text-slate-500 tracking-wide"
+              >
+                Adres URL obrazu
+              </label>
+              <input
+                id="inspector-node-src"
+                type="text"
+                value={selectedNode.props.src || ''}
+                onChange={(e) => onUpdateNode('src', e.target.value, true)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+              />
+            </div>
+          )}
+
+          {!isMultiSelect && selectedNode && (
             <ResponsiveStyleSection
+              uiFramework={uiFramework}
               className={classNameValue}
               disabled={isNodeLockedInTree(nodes, selectedId)}
               viewport={responsiveViewport}
@@ -708,11 +747,28 @@ export function InspectorPanel({
             />
           )}
 
-          <VariantLibraryDropdown
-            nodes={nodes}
-            selectedIds={activeIds}
-            onReplaceNodes={onReplaceNodes}
-          />
+          {uiFramework === 'shadcn' && !isMultiSelect && selectedNode &&
+            (selectedNode.type === 'Button' || selectedNode.type === 'Badge') && (
+              <label className="flex items-center justify-between gap-2 text-xs font-medium">
+                shadcn/ui · Variant
+                <select className="rounded border border-slate-200 bg-white px-2 py-1.5"
+                  value={selectedNode.htmlAttrs?.['data-variant'] || 'default'}
+                  disabled={isNodeLockedInTree(nodes, selectedId)}
+                  onChange={event => onSetNodeHtmlAttr(selectedId, 'data-variant', event.target.value)}>
+                  {['default', 'secondary', 'outline', 'ghost', 'destructive'].map(variant =>
+                    <option key={variant} value={variant}>{variant}</option>
+                  )}
+                </select>
+              </label>
+            )}
+
+          {uiFramework === 'tailwind' && (
+            <VariantLibraryDropdown
+              nodes={nodes}
+              selectedIds={activeIds}
+              onReplaceNodes={onReplaceNodes}
+            />
+          )}
 
           {!isMultiSelect && selectedId !== 'root' && (
             <div className="grid grid-cols-2 gap-2">
@@ -756,7 +812,7 @@ export function InspectorPanel({
               type="button"
               data-testid="copy-node-style-btn"
               disabled={isMultiSelect || !selectedNode}
-              title="Kopiuj styl warstwy: klasy Tailwind, własny CSS i zmienne motywu (Ctrl+Alt+C)"
+              title="Kopiuj styl warstwy: klasy CSS, własny CSS i zmienne motywu (Ctrl+Alt+C)"
               onClick={() => {
                 onCopyStyle();
                 triggerCopiedStyleNotice();
@@ -841,6 +897,7 @@ export function InspectorPanel({
             </section>
           )}
 
+          {usesUtilities && <>
           <AlignSection
             nodes={nodes}
             selectedIds={activeIds}
@@ -1358,8 +1415,10 @@ export function InspectorPanel({
                 </div>
               )}
             </div>
+          </section>
+          </>}
 
-            {isMultiSelect ? (
+          {isMultiSelect ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1381,7 +1440,7 @@ export function InspectorPanel({
                     type="text"
                     value={bulkCustomClasses}
                     onChange={(e) => setBulkCustomClasses(e.target.value)}
-                    placeholder="np. tracking-wide border"
+                    placeholder="np. section-title"
                     className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-slate-200 rounded-md text-xs font-mono text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   <button
@@ -1394,24 +1453,24 @@ export function InspectorPanel({
                 </div>
               </form>
             ) : (
-              <div className="space-y-1.5 pt-2 border-t border-slate-200/70">
-                <label
-                  htmlFor="inspector-layout-custom-classes"
-                  className="block text-[11px] font-semibold text-slate-600"
-                >
-                  Custom Classes
-                </label>
-                <input
-                  id="inspector-layout-custom-classes"
-                  type="text"
-                  value={classNameValue}
-                  onChange={(e) => onUpdateNode('className', e.target.value, true)}
-                  placeholder="np. max-w-md mx-auto bg-indigo-50"
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-md text-xs font-mono text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            )}
-          </section>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="inspector-node-classname"
+                className="block text-[11px] font-bold text-slate-500 tracking-wide"
+              >
+                Klasy CSS · {UI_FRAMEWORK_PROFILES[uiFramework].shortLabel}
+              </label>
+              <textarea
+                id="inspector-node-classname"
+                value={selectedNode?.props.className || ''}
+                onChange={(e) => onUpdateNode('className', e.target.value, true)}
+                className="w-full h-28 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white resize-none"
+                placeholder="np. section-title"
+              />
+            </div>
+          )}
+
+          {usesUtilities && <>
 
           {(isMultiSelect || selectedNode?.type !== 'Image') && (
             <section
@@ -1941,26 +2000,15 @@ export function InspectorPanel({
               }
             }}
           />
+          </>}
 
           <ThemeSystemSection
             nodes={nodes}
-            selectedNode={selectedNode}
             activeIds={activeIds}
             isMultiSelect={isMultiSelect}
             classTokens={classTokens}
             themeVars={themeVars}
             uiFramework={uiFramework}
-            tailwindVersion={tailwindVersion}
-            bootstrapVersion={bootstrapVersion}
-            enableMd2={enableMd2}
-            enableMd3={enableMd3}
-            onChangeTailwindVersion={onChangeTailwindVersion}
-            onChangeBootstrapVersion={onChangeBootstrapVersion}
-            onToggleEnableMd2={onToggleEnableMd2}
-            onToggleEnableMd3={onToggleEnableMd3}
-            onChangeUiFramework={onChangeUiFramework}
-            onConvertCanvasToFramework={onConvertCanvasToFramework}
-            onConvertSelectedNodeToFramework={onConvertSelectedNodeToFramework}
             onAddThemeVar={onAddThemeVar}
             onUpdateThemeVar={onUpdateThemeVar}
             onDeleteThemeVar={onDeleteThemeVar}
@@ -1968,16 +2016,17 @@ export function InspectorPanel({
             onApplyClassUpdate={applyClassUpdate}
           />
 
-          <DesignLintPanel
+          {usesUtilities && <DesignLintPanel
             selectedId={selectedId}
             nodes={nodes}
             themeVars={themeVars}
             onSelectNode={onSelectNode}
             onFixIssue={onFixDesignLintIssue}
             onFixAll={onFixAllDesignLint}
-          />
+          />}
 
           <AccessibilityAuditPanel
+            allowUtilityFixes={usesUtilities}
             nodes={nodes}
             themeVars={themeVars}
             selectedId={selectedId}
@@ -2047,71 +2096,11 @@ export function InspectorPanel({
             <SeoPreview seoMetadata={seoMetadata} nodes={nodes} />
 
             <SitemapGenerator
-              nodes={nodes}
               seoMetadata={seoMetadata}
-              onSelectNode={onSelectNode}
+              nodes={nodes}
+                  onSelectNode={onSelectNode}
             />
           </section>
-
-          {!isMultiSelect &&
-            selectedNode &&
-            ['Heading', 'Text', 'Button', 'Badge'].includes(
-              selectedNode.type
-            ) && (
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="inspector-node-content"
-                  className="block text-[11px] font-bold text-slate-500 tracking-wide"
-                >
-                  Treść
-                </label>
-                <textarea
-                  id="inspector-node-content"
-                  rows={2}
-                  value={selectedNode.content || ''}
-                  onChange={(e) => onUpdateNode('content', e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white resize-none"
-                />
-              </div>
-            )}
-
-          {!isMultiSelect && selectedNode?.type === 'Input' && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="inspector-node-placeholder"
-                className="block text-[11px] font-bold text-slate-500 tracking-wide"
-              >
-                Placeholder
-              </label>
-              <input
-                id="inspector-node-placeholder"
-                type="text"
-                value={selectedNode.props.placeholder || ''}
-                onChange={(e) =>
-                  onUpdateNode('placeholder', e.target.value, true)
-                }
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
-              />
-            </div>
-          )}
-
-          {!isMultiSelect && selectedNode?.type === 'Image' && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="inspector-node-src"
-                className="block text-[11px] font-bold text-slate-500 tracking-wide"
-              >
-                Adres URL obrazu
-              </label>
-              <input
-                id="inspector-node-src"
-                type="text"
-                value={selectedNode.props.src || ''}
-                onChange={(e) => onUpdateNode('src', e.target.value, true)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
-              />
-            </div>
-          )}
 
           {!isMultiSelect && selectedNode && (
             <NodeCommentsSection
@@ -2119,24 +2108,6 @@ export function InspectorPanel({
               onAddNodeComment={onAddNodeComment}
               onDeleteNodeComment={onDeleteNodeComment}
             />
-          )}
-
-          {!isMultiSelect && selectedNode && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="inspector-node-classname"
-                className="block text-[11px] font-bold text-slate-500 tracking-wide"
-              >
-                Klasy Tailwind CSS
-              </label>
-              <textarea
-                id="inspector-node-classname"
-                value={selectedNode.props.className || ''}
-                onChange={(e) => onUpdateNode('className', e.target.value, true)}
-                className="w-full h-28 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white resize-none"
-                placeholder="np. p-4 bg-white rounded-xl shadow-sm..."
-              />
-            </div>
           )}
 
           {isMultiSelect

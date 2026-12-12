@@ -17,7 +17,6 @@ import {
   type ThemeVariable,
 } from '../types/editor';
 import { getLucideIcon } from '../constants/lucideIcons';
-import { MaterialMuiNodeView } from './MaterialNodeRenderer';
 import { CodeBlockPreview } from './CodeBlockPreview';
 import {
   isContainerNodeType,
@@ -45,6 +44,10 @@ import { containerTag, headingTag, textTag } from '../utils/pageRendering';
 import { isNodeLockedInTree } from '../utils/alignAndLock';
 import { canInlineEditNode } from '../utils/studioEnhancements';
 import { canvasClassName } from '../utils/responsiveCanvas';
+
+const MaterialMuiNodeView = React.lazy(() =>
+  import('./MaterialNodeRenderer').then(module => ({ default: module.MaterialMuiNodeView }))
+);
 
 interface DragItem {
   id?: string;
@@ -168,7 +171,7 @@ function isHorizontalLayout(parentNode: EditorNode | undefined): boolean {
   const cls = parentNode?.props?.className || '';
   const tokens = cls.split(/\s+/);
   return tokens.some(
-    (t) => t === 'flex-row' || t.startsWith('grid-cols-')
+    (t) => t === 'flex-row' || t === 'studio-row' || t === 'studio-grid' || t.startsWith('grid-cols-')
   );
 }
 
@@ -736,7 +739,10 @@ export const CanvasNode = memo(function CanvasNode({
           baseClassName,
           nextWidth,
           nextHeight,
-          { useTailwindScale: moveEvent.shiftKey }
+          {
+            useTailwindScale: moveEvent.shiftKey,
+            useStudioSize: nodes.root.projectStyle?.uiFramework === 'bootstrap' || nodes.root.projectStyle?.uiFramework === 'material',
+          }
         );
 
         onResizeNode(id, latestClassName, false);
@@ -996,16 +1002,18 @@ export const CanvasNode = memo(function CanvasNode({
         data-source-library="mui-v9"
         onClick={handleClick}
         onDoubleClick={handleDoubleClickInline}
-        className={`${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass} relative`.trim()}
+        className={`${baseClassName} relative`.trim()}
       >
         {dragHandle}
         {resizeHandles}
         {isInlineEditing ? (
           inlineEditOverlay
         ) : (
-          <MaterialMuiNodeView node={node} themeVars={themeVars}>
-            {renderedChildNodes}
-          </MaterialMuiNodeView>
+          <React.Suspense fallback={<span aria-busy>{node.content || node.name}</span>}>
+            <MaterialMuiNodeView node={node} themeVars={themeVars}>
+              {renderedChildNodes}
+            </MaterialMuiNodeView>
+          </React.Suspense>
         )}
       </div>
     );
