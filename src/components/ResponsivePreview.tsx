@@ -254,6 +254,7 @@ export function ResponsivePreview({
               <div className="p-3 bg-slate-100/70 overflow-auto flex justify-center">
                 <div
                   data-canvas-artboard="true"
+                  data-framework={nodes.root.projectStyle?.uiFramework}
                   className={`rp-wrap-${pane.id} relative overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs shrink-0`}
                 >
                   <div
@@ -265,6 +266,7 @@ export function ResponsivePreview({
                   >
                     <CanvasNode
                       id="root"
+                      themeVars={nodes.root.projectStyle?.themeVars}
                       nodes={nodes}
                       selectedId={selectedId}
                       selectedIds={selectedIds}

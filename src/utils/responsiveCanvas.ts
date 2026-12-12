@@ -1,3 +1,6 @@
+import { parser as cssParser } from '@lezer/css';
+import type { SyntaxNode } from '@lezer/common';
+
 /** Canvas-only aliases keep browser media queries off artboard elements.
  * Original class names remain in the document model and every code export. */
 const VIEWPORT_VARIANT = /^(?:(?:max-)?(?:sm|md|lg|xl|2xl)|(?:min|max)-\[[^\]]+\])$/;
@@ -73,6 +76,31 @@ function wrapMediaCondition(condition: string, children: string): string {
   const deviceCondition = mediaTerms.filter((term) => term.toLowerCase() !== 'all').join(' and ');
   if (deviceCondition) result = `@media ${deviceCondition} {\n${result}\n}`;
   return result;
+}
+
+/** The page CSS editor stores real media rules. Only the canvas uses named
+ * container queries so the preview tracks its width on any monitor. */
+export function canvasPageCss(css: string): string {
+  if (!/@media\b/i.test(css)) return css;
+  const rewrite = (parent: SyntaxNode): string => {
+    let output = '';
+    let position = parent.from;
+    for (let child = parent.firstChild; child; child = child.nextSibling) {
+      if (!child.firstChild) continue;
+      output += css.slice(position, child.from);
+      const block = child.name === 'MediaStatement' ? child.getChild('Block') : null;
+      if (block) {
+        const condition = css.slice(child.firstChild.to, block.from).trim();
+        const body = rewrite(block).slice(1, -1);
+        output += wrapMediaCondition(condition, body);
+      } else {
+        output += rewrite(child);
+      }
+      position = child.to;
+    }
+    return output + css.slice(position, parent.to);
+  };
+  return rewrite(cssParser.parse(css).topNode);
 }
 
 export interface CanvasCssRule {

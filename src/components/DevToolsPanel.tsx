@@ -3,10 +3,10 @@ import { Check, Copy, X } from 'lucide-react';
 import type { EditorNode, NodesMap, ThemeVariable } from '../types/editor';
 import {
   buildThemeCssRules,
-  generateNodeJSXSnippet,
   parseNodesJson,
   removeTailwindTokenAt,
 } from '../utils/editorLogic';
+import { selectedJsx as getSelectedJsx } from '../utils/nodeExportPreview';
 
 interface DevToolsPanelProps {
   selectedId: string;
@@ -43,7 +43,7 @@ export function DevToolsPanel({
   );
 
   const selectedJsx = useMemo(
-    () => (selectedNode ? generateNodeJSXSnippet(nodes, selectedId) : ''),
+    () => (selectedNode ? getSelectedJsx(nodes, selectedId) : ''),
     [nodes, selectedId, selectedNode]
   );
 
@@ -91,12 +91,12 @@ export function DevToolsPanel({
   return (
     <div className="p-4 flex-1 overflow-y-auto flex flex-col gap-5">
       <section
-        aria-label="Klasy Tailwind CSS"
+        aria-label="Klasy CSS"
         className="space-y-2 p-3 bg-slate-50 rounded-xl border border-slate-200/80"
       >
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-[11px] font-bold text-slate-500 tracking-wide">
-            Tokeny Tailwind ({classTokens.length})
+            Klasy CSS ({classTokens.length})
           </h3>
           {selectedNode && (
             <span className="text-[10px] font-mono text-slate-400 truncate">
@@ -107,7 +107,7 @@ export function DevToolsPanel({
 
         {!selectedNode || classTokens.length === 0 ? (
           <p className="text-[11px] text-slate-500">
-            Brak przypisanych klas Tailwind.
+            Brak przypisanych klas CSS.
           </p>
         ) : (
           <div className="flex flex-wrap gap-1.5">

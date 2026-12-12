@@ -17,7 +17,10 @@ import { FigmaModal, type FigmaModalTab } from './components/FigmaModal';
 import { InspectorPanel } from './components/InspectorPanel';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { LeftSidebar } from './components/LeftSidebar';
-import { MuiReactPagePreview } from './components/MaterialNodeRenderer';
+import { changePageFramework, openStyledPage, updateStyledPage } from './utils/projectStyle';
+import { generateFrameworkHtml, generateFrameworkJsx, frameworkCanvasCss } from './utils/frameworkDocument';
+import { canvasPageCss } from './utils/responsiveCanvas';
+import type { NodesUpdater } from './utils/editorHistory';
 import { ProjectLibraryModal } from './components/ProjectLibraryModal';
 import { ResponsivePreview } from './components/ResponsivePreview';
 import { SmartGuidesOverlay } from './components/SmartGuidesOverlay';
@@ -85,10 +88,6 @@ import type {
   ViewportMode,
 } from './types/editor';
 import {
-  adaptNewlyCreatedNodesToFramework,
-  buildCanvasFrameworkScopedCss,
-  convertCanvasTreeToFramework,
-  convertSingleNodeToFramework,
   loadSavedUiGraphicFramework,
   persistUiGraphicFramework,
 } from './utils/uiFrameworkEngine';
@@ -107,7 +106,6 @@ import {
   deleteNodesFromTree,
   duplicateNodeInTree,
   generateId,
-  generateReactJSX,
   getParentNodeId,
   groupNodesIntoContainer,
   insertAssetAtTarget,
@@ -163,7 +161,6 @@ import {
   buildExportFileName,
   downloadTextFile,
   exportCanvasElementAsSvg,
-  generateHtmlExport,
   generateStaticSvgExport,
   type CodePreviewFormat,
 } from './utils/exportFormats';
@@ -184,7 +181,6 @@ import {
 } from './utils/nodeComments';
 import {
   BOOTSTRAP_VERSION_STORAGE_KEY,
-  buildBootstrapPlainHtmlDocument,
 } from './utils/bootstrapSupport';
 import {
   DEFAULT_SHARED_THEME_CSS,
@@ -194,10 +190,6 @@ import {
   setNodeCustomStyleCssInTree,
 } from './utils/cssEditor';
 import {
-  MATERIAL_ENABLE_MD2_STORAGE_KEY,
-  MATERIAL_ENABLE_MD3_STORAGE_KEY,
-  buildConditionalPlainHtmlDocument,
-  generateMuiReactJsxExport,
   updateNodeMaterialMetaInTree,
 } from './utils/materialSupport';
 import type { WebpageImportResult } from './utils/webpageImporter';
@@ -243,7 +235,12 @@ function loadInitialHistory(): HistoryState {
       ? (parsed as NodesMap)
       : null
   );
-  return { past: [], present: saved ?? INITIAL_NODES, future: [] };
+  const style = {
+    uiFramework: loadSavedUiGraphicFramework(),
+    bootstrapVersion: readStoredString<BootstrapVersion>(BOOTSTRAP_VERSION_STORAGE_KEY, '5.2.3', ['4.6.2', '5.2.3']),
+    themeVars: loadInitialThemeVars(),
+  };
+  return { past: [], present: openStyledPage(saved ?? INITIAL_NODES, style), future: [] };
 }
 
 function loadInitialThemeVars(): ThemeVariable[] {
@@ -333,10 +330,27 @@ function loadInitialAssets(): ImportedAsset[] {
 }
 
 export default function App() {
-  const { history, setHistory, commitNodes, undo: handleUndo, redo: handleRedo } = useEditorHistory(loadInitialHistory);
+  const { history, setHistory, commitNodes: commit, undo: handleUndo, redo: handleRedo } = useEditorHistory(loadInitialHistory);
   const nodes = history.present;
+  const { uiFramework, themeVars, bootstrapVersion } = nodes.root.projectStyle!;
+  const commitNodes = useCallback((update: NodesUpdater) => {
+    commit(current => updateStyledPage(current, update));
+  }, [commit]);
+  const setThemeVars = useCallback((update: ThemeVariable[] | ((prev: ThemeVariable[]) => ThemeVariable[])) => {
+    commit(tree => {
+      const current = tree.root.projectStyle!;
+      const themeVars = typeof update === 'function' ? update(current.themeVars) : update;
+      return { ...tree, root: { ...tree.root, projectStyle: { ...current, themeVars } } };
+    });
+  }, [commit]);
+  const setBootstrapVersion = useCallback((version: BootstrapVersion) => {
+    commit(tree => {
+      const style = tree.root.projectStyle!;
+      if (version === style.bootstrapVersion) return tree;
+      return openStyledPage(tree, { ...style, bootstrapVersion: version });
+    });
+  }, [commit]);
   const responsiveCanvasCss = useResponsiveCanvas(nodes);
-  const [themeVars, setThemeVars] = useState<ThemeVariable[]>(loadInitialThemeVars);
   const [seoMetadata, setSeoMetadata] = useState<SeoMetadata>(
     loadInitialSeoMetadata
   );
@@ -368,7 +382,7 @@ export default function App() {
   const { compact: compactWorkspace, leftSidebarCollapsed, rightSidebarCollapsed, setLeftSidebarCollapsed, setRightSidebarCollapsed, dismissDrawer } = useWorkspacePanels();
   const [previewMode, setPreviewMode] = useState<boolean>(false);
   const [previewRuntimeMode, setPreviewRuntimeMode] = useState<
-    'canvas' | 'html-preview' | 'mui-react-preview'
+    'canvas' | 'html-preview'
   >('canvas');
   const [responsivePreview, setResponsivePreview] = useState<boolean>(false);
   const [showCode, setShowCode] = useState<boolean>(false);
@@ -381,7 +395,7 @@ export default function App() {
     setCodeWorkspaceOpen(false);
     source.setOpen(true);
   };
-  const pageCss = useMemo(() => pageCssRules(nodes), [nodes.root.props.pageCss]);
+  const pageCss = useMemo(() => canvasPageCss(pageCssRules(nodes)), [nodes.root.props.pageCss]);
   const [codeWorkspaceOpen, setCodeWorkspaceOpen] = useState(false);
   const [codeWorkspaceLoaded, setCodeWorkspaceLoaded] = useState(false);
   const [pageScriptsOnly, setPageScriptsOnly] = useState(false);
@@ -397,9 +411,6 @@ export default function App() {
   }, []);
   const [targetFramework, setTargetFramework] = useState<TargetFramework>(
     loadSavedTargetFramework
-  );
-  const [uiFramework, setUiFramework] = useState<UiGraphicFramework>(
-    loadSavedUiGraphicFramework
   );
   const [codeExportFormat, setCodeExportFormat] = useState<CodePreviewFormat>(
     () => (loadSavedTargetFramework() === 'html5' ? 'html' : 'react')
@@ -438,20 +449,6 @@ export default function App() {
       'v4',
     ])
   );
-  const [bootstrapVersion, setBootstrapVersion] = useState<BootstrapVersion>(
-    () =>
-      readStoredString<BootstrapVersion>(
-        BOOTSTRAP_VERSION_STORAGE_KEY,
-        '5.2.3',
-        ['4.6.2', '5.2.3']
-      )
-  );
-  const [enableMd2, setEnableMd2] = useState<boolean>(() =>
-    readStoredBoolean(MATERIAL_ENABLE_MD2_STORAGE_KEY, false)
-  );
-  const [enableMd3, setEnableMd3] = useState<boolean>(() =>
-    readStoredBoolean(MATERIAL_ENABLE_MD3_STORAGE_KEY, false)
-  );
   const [sharedThemeCss, setSharedThemeCss] = useState<string>(() =>
     readStoredString(THEME_SHARED_CSS_STORAGE_KEY, DEFAULT_SHARED_THEME_CSS)
   );
@@ -479,7 +476,19 @@ export default function App() {
     const available = (canvasScrollRef.current?.clientWidth ?? canvasWidth) - (showRulers ? 64 : 48);
     setZoom(Math.max(0.25, Math.min(1, Math.floor(available / canvasWidth * 100) / 100)));
   }, [canvasWidth, showRulers]);
-  useEffect(() => { fitCanvas(); }, [fitCanvas, leftSidebarCollapsed, rightSidebarCollapsed]);
+  useEffect(() => {
+    fitCanvas();
+    const viewport = canvasScrollRef.current;
+    if (!viewport || !window.ResizeObserver) return;
+    let width = viewport.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (viewport.clientWidth === width) return;
+      width = viewport.clientWidth;
+      fitCanvas();
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [fitCanvas, leftSidebarCollapsed, rightSidebarCollapsed, showCode, responsivePreview]);
   const nodesRef = useRef<NodesMap>(nodes);
   nodesRef.current = nodes;
 
@@ -603,13 +612,6 @@ export default function App() {
     writeStoredString(BOOTSTRAP_VERSION_STORAGE_KEY, bootstrapVersion);
   }, [bootstrapVersion]);
 
-  useEffect(() => {
-    writeStoredString(MATERIAL_ENABLE_MD2_STORAGE_KEY, String(enableMd2));
-  }, [enableMd2]);
-
-  useEffect(() => {
-    writeStoredString(MATERIAL_ENABLE_MD3_STORAGE_KEY, String(enableMd3));
-  }, [enableMd3]);
 
   useEffect(() => {
     writeStoredString(THEME_SHARED_CSS_STORAGE_KEY, sharedThemeCss);
@@ -750,16 +752,6 @@ export default function App() {
     [commitNodes]
   );
 
-  const handleInsertExternalBlueprint = useCallback(
-    (blueprint: NodeBlueprint, _label: string) => {
-      const result = insertPageTemplateIntoTree(nodes, selectedId, blueprint);
-      if (!result.createdId) return;
-      commitNodes(result.nodes);
-      setSelectedIds([result.createdId]);
-      recordComponentHistory(result.nodes, result.createdId, 'added');
-    },
-    [nodes, selectedId, commitNodes, recordComponentHistory]
-  );
 
   const handleApplyImportedWebpage = useCallback(
     (result: WebpageImportResult, mode: 'append' | 'replace') => {
@@ -821,15 +813,9 @@ export default function App() {
     (type: NodeType) => {
       const result = addNodeToTree(nodes, selectedId, type);
       if (!result.createdId) return;
-      const adaptedNodes = adaptNewlyCreatedNodesToFramework(
-        nodes,
-        result.nodes,
-        uiFramework,
-        { bootstrapVersion, tailwindVersion }
-      );
-      commitNodes(adaptedNodes);
+      commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
-      recordComponentHistory(adaptedNodes, result.createdId, 'added');
+      recordComponentHistory(result.nodes, result.createdId, 'added');
     },
     [
       nodes,
@@ -856,15 +842,9 @@ export default function App() {
   const handleAddCardPreset = useCallback(() => {
     const result = addCardPresetToTree(nodes, selectedId);
     if (!result.createdId) return;
-    const adaptedNodes = adaptNewlyCreatedNodesToFramework(
-      nodes,
-      result.nodes,
-      uiFramework,
-      { bootstrapVersion, tailwindVersion }
-    );
-    commitNodes(adaptedNodes);
+    commitNodes(result.nodes);
     setSelectedIds([result.createdId]);
-    recordComponentHistory(adaptedNodes, result.createdId, 'added');
+    recordComponentHistory(result.nodes, result.createdId, 'added');
   }, [
     nodes,
     selectedId,
@@ -1324,15 +1304,9 @@ export default function App() {
     (nodeType: NodeType, targetId: string, position: DropPosition) => {
       const result = insertNewNodeAtTarget(nodes, nodeType, targetId, position);
       if (!result.createdId) return;
-      const adaptedNodes = adaptNewlyCreatedNodesToFramework(
-        nodes,
-        result.nodes,
-        uiFramework,
-        { bootstrapVersion, tailwindVersion }
-      );
-      commitNodes(adaptedNodes);
+      commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
-      recordComponentHistory(adaptedNodes, result.createdId, 'added');
+      recordComponentHistory(result.nodes, result.createdId, 'added');
     },
     [
       nodes,
@@ -1348,15 +1322,9 @@ export default function App() {
     (targetId: string, position: DropPosition) => {
       const result = insertCardPresetAtTarget(nodes, targetId, position);
       if (!result.createdId) return;
-      const adaptedNodes = adaptNewlyCreatedNodesToFramework(
-        nodes,
-        result.nodes,
-        uiFramework,
-        { bootstrapVersion, tailwindVersion }
-      );
-      commitNodes(adaptedNodes);
+      commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
-      recordComponentHistory(adaptedNodes, result.createdId, 'added');
+      recordComponentHistory(result.nodes, result.createdId, 'added');
     },
     [
       nodes,
@@ -1517,48 +1485,10 @@ export default function App() {
     []
   );
 
-  const handleConvertCanvasToFramework = useCallback(
-    (targetFw: UiGraphicFramework) => {
-      const converted = convertCanvasTreeToFramework(nodes, targetFw, {
-        bootstrapVersion,
-        tailwindVersion,
-      });
-      commitNodes(converted.nodes);
-      setThemeVars(converted.themeVars);
-    },
-    [nodes, bootstrapVersion, tailwindVersion, commitNodes]
-  );
-
-  const handleConvertSelectedNodeToFramework = useCallback(
-    (targetFw: UiGraphicFramework) => {
-      const current = nodes[selectedId];
-      if (!current || selectedId === 'root' || current.locked) return;
-      const convertedNode = convertSingleNodeToFramework(
-        current,
-        targetFw,
-        { bootstrapVersion, tailwindVersion },
-        nodes
-      );
-      commitNodes({
-        ...nodes,
-        [selectedId]: convertedNode,
-      });
-    },
-    [nodes, selectedId, bootstrapVersion, tailwindVersion, commitNodes]
-  );
-
-  const handleChangeUiFramework = useCallback(
-    (nextFramework: UiGraphicFramework) => {
-      setUiFramework(nextFramework);
-      const converted = convertCanvasTreeToFramework(nodes, nextFramework, {
-        bootstrapVersion,
-        tailwindVersion,
-      });
-      commitNodes(converted.nodes);
-      setThemeVars(converted.themeVars);
-    },
-    [nodes, bootstrapVersion, tailwindVersion, commitNodes]
-  );
+  const handleChangeUiFramework = useCallback((next: UiGraphicFramework) => {
+    commit(current => changePageFramework(current, next));
+    setStyleClipboard(null);
+  }, [commit]);
 
   const handleCommitInlineEdit = useCallback(
     (nodeId: string, nextContent: string) => {
@@ -1717,27 +1647,13 @@ export default function App() {
     clearConfirmReset();
   }, [confirmReset, triggerConfirmReset, clearConfirmReset, commitNodes]);
 
-  const generatedCode = useMemo(
-    () =>
-      uiFramework === 'material'
-        ? generateMuiReactJsxExport(nodes, themeVars, isJsxPrettier)
-        : generateReactJSX(
-            nodes,
-            seoMetadata,
-            isJsxPrettier ? 'pretty' : 'minified'
-          ),
-    [uiFramework, nodes, themeVars, seoMetadata, isJsxPrettier]
-  );
-  const renderDocument = useCallback((tree: NodesMap, includeScripts = false) => {
-    const options = { nodes: tree, bootstrapVersion, themeVars, sharedThemeCss, seo: seoMetadata, includeScripts };
-    if (uiFramework === 'material') return buildConditionalPlainHtmlDocument(options);
-    if (uiFramework === 'bootstrap' && !Object.values(tree).some(node => node.sourceLibrary === 'tailwind')) {
-      return buildBootstrapPlainHtmlDocument(options);
-    }
-    return generateHtmlExport(tree, themeVars, seoMetadata, {
-      sharedThemeCss, bootstrapVersion, includeScripts, semanticHtml5: targetFramework === 'html5',
-    });
-  }, [uiFramework, themeVars, seoMetadata, sharedThemeCss, bootstrapVersion, targetFramework]);
+  const documentOptions = useMemo(() => ({
+    uiFramework, themeVars, bootstrapVersion, tailwindVersion, sharedThemeCss, seo: seoMetadata,
+    semanticHtml5: targetFramework === 'html5', pretty: isJsxPrettier,
+  }), [uiFramework, themeVars, bootstrapVersion, tailwindVersion, sharedThemeCss, seoMetadata, targetFramework, isJsxPrettier]);
+  const generatedCode = useMemo(() => generateFrameworkJsx(nodes, documentOptions), [nodes, documentOptions]);
+  const renderDocument = useCallback((tree: NodesMap, includeScripts = false) =>
+    generateFrameworkHtml(tree, { ...documentOptions, includeScripts }), [documentOptions]);
   const generatedHtml = useMemo(() => renderDocument(nodes, true), [nodes, renderDocument]);
   const generatedSvg = useMemo(
     () => generateStaticSvgExport(nodes, themeVars, seoMetadata),
@@ -1757,8 +1673,8 @@ export default function App() {
     [themeVars, nodes]
   );
   const canvasFrameworkScopedCss = useMemo(
-    () => buildCanvasFrameworkScopedCss(bootstrapVersion, themeVars),
-    [bootstrapVersion, themeVars]
+    () => frameworkCanvasCss(nodes, documentOptions),
+    [nodes, documentOptions]
   );
   const arbitraryGridCssRules = useMemo(
     () => buildArbitraryGridCssRules(nodes),
@@ -1886,8 +1802,8 @@ export default function App() {
         sharedThemeCss,
         tailwindVersion,
         bootstrapVersion,
-        enableMd2,
-        enableMd3,
+        enableMd2: false,
+        enableMd3: false,
         targetFramework,
         uiFramework,
       });
@@ -1904,8 +1820,6 @@ export default function App() {
       sharedThemeCss,
       tailwindVersion,
       bootstrapVersion,
-      enableMd2,
-      enableMd3,
       targetFramework,
       uiFramework,
       flashProjectSaved,
@@ -1928,18 +1842,15 @@ export default function App() {
     setCodeWorkspaceOpen(false);
     resetSource();
     const clonedNodes = JSON.parse(JSON.stringify(project.nodes)) as NodesMap;
-    setHistory({ past: [], present: clonedNodes, future: [] });
-    setThemeVars(JSON.parse(JSON.stringify(project.themeVars)));
+
     setSeoMetadata(JSON.parse(JSON.stringify(project.seoMeta)));
     setSharedThemeCss(project.sharedThemeCss);
     setTailwindVersion(project.tailwindVersion);
-    setBootstrapVersion(project.bootstrapVersion);
-    setEnableMd2(project.enableMd2);
-    setEnableMd3(project.enableMd3);
     const nextFw: TargetFramework =
       project.targetFramework === 'html5' ? 'html5' : 'react';
     setTargetFramework(nextFw);
     const nextUiFw: UiGraphicFramework =
+      project.uiFramework === 'shadcn' ||
       project.uiFramework === 'bootstrap' ||
       project.uiFramework === 'material' ||
       project.uiFramework === 'tailwind'
@@ -1947,7 +1858,11 @@ export default function App() {
         : project.enableMd3 || project.enableMd2
           ? 'material'
           : 'tailwind';
-    setUiFramework(nextUiFw);
+    const present = openStyledPage(clonedNodes, {
+      uiFramework: nextUiFw, bootstrapVersion: project.bootstrapVersion, themeVars: project.themeVars,
+    });
+    setHistory({ past: [], present, future: [] });
+    setStyleClipboard(null);
     setCodeExportFormat(nextFw === 'html5' ? 'html' : 'react');
     setActiveProjectId(project.id);
     setSelectedIds(['root']);
@@ -2096,6 +2011,7 @@ export default function App() {
           handleDuplicateSelectedNode();
           break;
         case 'cmd:auto-layout': {
+          if (uiFramework === 'bootstrap' || uiFramework === 'material') break;
           const next = applyAutoLayoutToContainerInTree(nodes, selectedId);
           if (next !== nodes) {
             commitNodes(next);
@@ -2103,7 +2019,7 @@ export default function App() {
           break;
         }
         case 'cmd:fix-all-lint': {
-          handleFixAllDesignLint();
+          if (uiFramework === 'tailwind' || uiFramework === 'shadcn') handleFixAllDesignLint();
           const a11yReport = runAccessibilityAudit(nodes, themeVars);
           if (a11yReport.issues.length > 0) {
             let next = nodes;
@@ -2160,6 +2076,7 @@ export default function App() {
       selectedId,
       commitNodes,
       handleFixAllDesignLint,
+      uiFramework,
       themeVars,
       handleToggleThemeMode,
       handleExportFormat,
@@ -2214,6 +2131,8 @@ export default function App() {
         {!leftSidebarCollapsed && (
           <div className={compactWorkspace ? 'fixed inset-y-0 left-0 z-40 flex w-80 max-w-[calc(100vw-48px)] shadow-2xl [&>aside]:w-full' : 'contents'}>
           <LeftSidebar
+            uiFramework={uiFramework}
+            bootstrapVersion={bootstrapVersion}
             leftTab={leftTab}
             onChangeTab={setLeftTab}
             onAddNode={handleAddNode}
@@ -2371,20 +2290,7 @@ export default function App() {
                       : 'text-slate-600'
                   }`}
                 >
-                  Plain HTML + BS {bootstrapVersion}
-                </button>
-                <button
-                  type="button"
-                  data-testid="preview-runtime-mui"
-                  aria-pressed={previewRuntimeMode === 'mui-react-preview'}
-                  onClick={() => setPreviewRuntimeMode('mui-react-preview')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
-                    previewRuntimeMode === 'mui-react-preview'
-                      ? 'bg-white text-sky-700 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  MUI v9 React
+                  HTML
                 </button>
               </div>
             </div>
@@ -2473,20 +2379,12 @@ export default function App() {
                   className="mx-auto h-full bg-white shadow-lg rounded-2xl ring-1 ring-slate-200 overflow-hidden"
                 >
                   <iframe
-                    title={`Plain HTML Preview (Bootstrap ${bootstrapVersion})`}
-                    data-testid="bootstrap-page-preview-iframe"
+                    title={`HTML preview · ${uiFramework}`}
+                    data-testid="page-preview-iframe"
                     srcDoc={plainHtmlPreviewDoc}
                     className="w-full h-full min-h-[540px] border-0 bg-white"
                     sandbox={hasCode(nodes) ? '' : 'allow-scripts'}
                   />
-                </div>
-              ) : previewMode && previewRuntimeMode === 'mui-react-preview' ? (
-                <div
-                  data-canvas-artboard="true"
-                  style={{ width: canvasWidth, minWidth: canvasWidth, zoom }}
-                  className="mx-auto"
-                >
-                  <MuiReactPagePreview nodes={nodes} themeVars={themeVars} />
                 </div>
               ) : (
                 <div
@@ -2494,6 +2392,7 @@ export default function App() {
                   data-testid="canvas-viewport"
                   data-canvas-artboard="true"
                   style={{ width: canvasWidth, minWidth: canvasWidth, zoom, containerType: 'inline-size', containerName: 'studio-canvas' }}
+                  data-framework={uiFramework}
                   data-viewport={viewport}
                   data-zoom={Math.round(zoom * 100)}
                   className="relative mx-auto min-h-full flex flex-col bg-white shadow-lg rounded-xl ring-1 ring-slate-200 overflow-hidden"
@@ -2548,6 +2447,9 @@ export default function App() {
           </div>
           {!showCode && !responsivePreview && !previewMode && (
             <CanvasStatusBar
+              canvasRef={canvasViewportRef}
+              onSelectOverflow={handleSelectLayerSearchResult}
+              onActualSize={() => setZoom(1)}
               width={canvasWidth}
               onChangeWidth={(width) => {
                 setCustomCanvasWidth(width);
@@ -2649,17 +2551,12 @@ export default function App() {
             onChangeTailwindVersion={setTailwindVersion}
             bootstrapVersion={bootstrapVersion}
             onChangeBootstrapVersion={setBootstrapVersion}
-            enableMd2={enableMd2}
-            onToggleEnableMd2={setEnableMd2}
-            enableMd3={enableMd3}
-            onToggleEnableMd3={setEnableMd3}
             sharedThemeCss={sharedThemeCss}
             onChangeSharedThemeCss={setSharedThemeCss}
             onUpdateNodeCustomCss={handleUpdateNodeCustomCss}
             onUpdateNodeMaterialMeta={handleUpdateNodeMaterialMeta}
             onSetNodeHtmlAttr={handleSetNodeHtmlAttr}
             onRemoveNodeHtmlAttr={handleRemoveNodeHtmlAttr}
-            onInsertBlueprint={handleInsertExternalBlueprint}
             targetFramework={targetFramework}
             globalAnimationsEnabled={globalAnimationsEnabled}
             onToggleGlobalAnimations={() =>
@@ -2669,9 +2566,6 @@ export default function App() {
             onCopyStyle={handleCopySelectedStyle}
             onPasteStyle={handlePasteStyleToSelected}
             uiFramework={uiFramework}
-            onChangeUiFramework={handleChangeUiFramework}
-            onConvertCanvasToFramework={handleConvertCanvasToFramework}
-            onConvertSelectedNodeToFramework={handleConvertSelectedNodeToFramework}
           />
           </div>
         )}

@@ -566,7 +566,7 @@ export const INITIAL_NODES: NodesMap = {
     name: 'Root Canvas',
     parentId: null,
     props: {
-      className: 'p-8 bg-white min-h-full w-full flex flex-col gap-6',
+      className: 'p-4 md:p-8 bg-white min-h-full w-full flex flex-col gap-6',
     },
     children: ['hero-1'],
   },
@@ -578,7 +578,7 @@ export const INITIAL_NODES: NodesMap = {
     parentId: 'root',
     props: {
       className:
-        'p-8 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col items-start gap-4',
+        'p-8 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col items-start gap-4 max-md:p-4',
     },
     children: ['badge-1', 'heading-1', 'text-1', 'btn-1'],
   },
@@ -611,7 +611,7 @@ export const INITIAL_NODES: NodesMap = {
     type: 'Text',
     name: 'Opis',
     content:
-      'Kliknij dowolny element, aby edytować jego klasy Tailwind CSS, duplikować lub zmieniać kolejność w drzewie warstw.',
+      'Kliknij dowolny element, aby zmienić jego wygląd, powielić go lub przenieść w drzewie warstw.',
     parentId: 'hero-1',
     props: {
       className: 'text-base text-slate-600 max-w-xl leading-relaxed',

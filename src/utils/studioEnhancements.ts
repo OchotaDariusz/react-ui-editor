@@ -305,7 +305,11 @@ export const buildCommandPaletteItems = (
   }));
 
   const allItems: CommandPaletteItem[] = [
-    ...STATIC_COMMAND_ITEMS,
+    ...STATIC_COMMAND_ITEMS.filter(item => {
+      const framework = nodes.root.projectStyle?.uiFramework;
+      if (framework !== 'material' && framework !== 'bootstrap') return true;
+      return item.id !== 'cmd:auto-layout' && item.id !== 'cmd:fix-all-lint';
+    }),
     ...layerItems,
   ];
 
@@ -652,7 +656,8 @@ export const applyAccessibilityIssueFix = (
 
   let nextNode: EditorNode = { ...target };
 
-  if (issue.suggestedClassFix) {
+  const framework = nodes.root.projectStyle?.uiFramework;
+  if (issue.suggestedClassFix && framework !== 'bootstrap' && framework !== 'material') {
     const removeSet = new Set(issue.suggestedClassFix.removeClasses);
     const existing = (nextNode.props.className || '')
       .split(/\s+/)

@@ -759,7 +759,7 @@ export function discoverPageStylesheets(
 }
 
 export function buildClassExplorerCatalog(
-  version: TailwindVersion,
+  version: TailwindVersion | null,
   discovered: Pick<DiscoveredStylesheetInfo, 'themeClasses' | 'stylesheetClasses'>
 ): ClassCatalogEntry[] {
   const seen = new Set<string>();
@@ -787,7 +787,7 @@ export function buildClassExplorerCatalog(
     });
   }
 
-  for (const tw of getTailwindClassCatalog(version)) {
+  for (const tw of version ? getTailwindClassCatalog(version) : []) {
     if (seen.has(tw.className)) continue;
     seen.add(tw.className);
     combined.push(tw);
@@ -1027,7 +1027,7 @@ export function suggestTailwindEquivalentForDeclaration(
 export function validateRawCssAgainstTailwind(
   rawCss: string,
   elementClassName: string,
-  version: TailwindVersion
+  version: TailwindVersion | null
 ): CssValidationReport {
   const issues: CssValidationIssue[] = [];
   const parsedDeclarations = parseCssDeclarations(rawCss);
@@ -1090,6 +1090,7 @@ export function validateRawCssAgainstTailwind(
 
   // 3. Check Tailwind equivalents & conflicts
   for (const [prop, val] of Object.entries(parsedDeclarations)) {
+    if (!version) break;
     const lowerProp = prop.toLowerCase();
     const conflictSpec = TAILWIND_CONFLICT_MAP.find(
       (c) => c.property === lowerProp
@@ -1131,7 +1132,7 @@ export function validateRawCssAgainstTailwind(
 
 export function getClassAutocompleteSuggestions(
   query: string,
-  version: TailwindVersion,
+  version: TailwindVersion | null,
   discovered: Pick<DiscoveredStylesheetInfo, 'themeClasses' | 'stylesheetClasses'>,
   limit = 10,
   bootstrapVersion?: BootstrapVersion
@@ -1203,7 +1204,7 @@ export function getClassAutocompleteSuggestions(
 
 export function getDeclarationAutocompleteSuggestions(
   rawCssText: string,
-  version: TailwindVersion,
+  version: TailwindVersion | null,
   discoveredVars: DiscoveredStylesheetInfo['cssVariables'],
   limit = 8
 ): CssAutocompleteItem[] {
@@ -1223,7 +1224,7 @@ export function getDeclarationAutocompleteSuggestions(
     return matches.slice(0, limit).map((p) => ({
       label: p.property,
       insertText: `${p.property}: `,
-      detail: `${p.description} (TW ${version})`,
+      detail: p.description,
       badge: 'Prop',
       kind: 'property',
     }));

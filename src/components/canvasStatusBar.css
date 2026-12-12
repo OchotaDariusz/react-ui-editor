@@ -1,0 +1,58 @@
+.canvas-status {
+  container: canvas-status / inline-size;
+}
+
+.canvas-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.canvas-selection > div,
+.canvas-device-tools {
+  flex-shrink: 0;
+}
+
+.canvas-status .canvas-overflow {
+  color: #92400e;
+  background-color: #fef3c7;
+  white-space: nowrap;
+}
+
+.canvas-status .canvas-overflow:hover {
+  background-color: #fde68a;
+}
+
+@container canvas-status (width < 790px) {
+  .canvas-layer-count { display: none; }
+}
+
+@container canvas-status (width < 590px) {
+  .canvas-layer-label { display: none; }
+  .canvas-selection > div { border: 0; padding: 0; }
+  .canvas-status-row { padding-inline: 8px; }
+}
+
+@container canvas-status (width < 500px) {
+  .canvas-overflow-label, .canvas-device-label { display: none; }
+  .canvas-status-row { padding-inline: 4px; gap: 4px; }
+}
+
+@container canvas-status (width < 410px) {
+  .canvas-status .canvas-actual-size, .canvas-fit-label { display: none; }
+  .canvas-status .canvas-device-tools { gap: 2px; }
+  .canvas-status button, .canvas-status .canvas-device-picker { padding-inline: 7px; }
+}
+
+@container canvas-status (width < 325px) {
+  .canvas-status-row { flex-wrap: wrap; justify-content: center; }
+}
+
+@media (pointer: coarse) {
+  .canvas-status :is(button, input, .canvas-device-picker) { min-height: 40px; }
+  .canvas-status button { min-width: 36px; }
+  .canvas-status-row { flex-wrap: wrap; padding-block: 4px; }
+  .canvas-status input { font-size: 16px; }
+}

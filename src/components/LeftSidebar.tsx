@@ -57,6 +57,8 @@ import {
   type ImportedAsset,
   type LeftTab,
   type NodesMap,
+  type BootstrapVersion,
+  type UiGraphicFramework,
   type NodeType,
   type RecentComponentSearch,
   type SavedComponentEntry,
@@ -73,6 +75,8 @@ import { LibraryPanel } from './LibraryPanel';
 import { SectionLibraryPanel } from './SectionLibraryPanel';
 
 interface LeftSidebarProps {
+  uiFramework: UiGraphicFramework;
+  bootstrapVersion: BootstrapVersion;
   leftTab: LeftTab;
   onChangeTab: (tab: LeftTab) => void;
   onAddNode: (type: NodeType) => void;
@@ -422,6 +426,8 @@ export function LeftSidebar({
   onDeleteCustomPageTemplate,
   onOpenFigmaImport,
   onInsertLibraryComponent,
+  uiFramework,
+  bootstrapVersion,
   savedComponents,
   onSaveSelectedComponent,
   onInsertSavedComponent,
@@ -456,7 +462,7 @@ export function LeftSidebar({
   onDuplicateNodeById,
   onDeleteNodeById,
 }: LeftSidebarProps) {
-  const [libraryMode, setLibraryMode] = useState<'sections' | 'components'>('sections');
+  const [libraryMode, setLibraryMode] = useState<'sections' | 'components'>('components');
   const [searchQuery, setSearchQuery] = useState('');
   const [iconQuery, setIconQuery] = useState('');
   const [savedQuery, setSavedQuery] = useState('');
@@ -653,7 +659,7 @@ export function LeftSidebar({
               label: 'Library',
               icon: BookOpen,
               testId: 'left-tab-library',
-              title: 'Component Library — galeria bloków Tailwind',
+              title: 'Component Library',
               ariaLabel: 'Component Library',
             },
             {
@@ -952,7 +958,7 @@ export function LeftSidebar({
           {libraryMode === 'sections' ? (
             <SectionLibraryPanel nodes={nodes} selectedId={selectedId} onInsert={onInsertLibraryComponent} />
           ) : (
-            <LibraryPanel nodes={nodes} selectedId={selectedId} onInsertLibraryComponent={onInsertLibraryComponent} />
+            <LibraryPanel key={uiFramework + bootstrapVersion} uiFramework={uiFramework} bootstrapVersion={bootstrapVersion} nodes={nodes} selectedId={selectedId} onInsertLibraryComponent={onInsertLibraryComponent} />
           )}
         </>
       ) : leftTab === 'icons' ? (
