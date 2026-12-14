@@ -58,6 +58,31 @@ test('shadcn conversion clears Material metadata while keeping semantic tags, ID
   assert.equal(toShadcnNode(block), block);
 });
 
+test('shadcn disclosures, forms, navigation and progress survive full-page code edits', () => {
+  const tree = createPage();
+  const markup = serializePage(tree).html
+    .replace('How do I invite a teammate?', 'How do I add an editor?')
+    .replace('width: 60%', 'width: 75%')
+    .replace('aria-valuenow="60"', 'aria-valuenow="75"');
+  const edited = reconcilePage(tree, markup).nodes;
+  assert.equal(serializePage(edited).html, markup);
+  assert.ok(Object.values(edited).every(node => node.type !== 'CodeBlock' && node.sourceLibrary === 'shadcn'));
+  const html = generateHtmlExport(edited, SHADCN_THEME_VARS);
+  assert.match(html, /<details\b[^>]*data-slot="accordion-item"/);
+  assert.match(html, /<summary\b[^>]*>How do I add an editor\?<\/summary>/);
+  assert.match(html, /<form\b[^>]*method="post"/);
+  assert.match(html, /<nav\b[^>]*data-slot="navigation-menu"/);
+  assert.match(html, /<a\b[^>]*href="\/projects"/);
+  assert.match(html, /<input\b[^>]*type="checkbox"/);
+  const jsx = generateShadcnReactJsxExport(edited, SHADCN_THEME_VARS);
+  assert.equal(jsx.match(/function AccordionItem\(/g)?.length, 1);
+  assert.match(jsx, /<AccordionTrigger[^>]*>How do I add an editor\?<\/AccordionTrigger>/);
+  assert.match(jsx, /<Input [^>]*type="password"[^>]*autoComplete="current-password"/);
+  assert.match(jsx, /<Checkbox [^>]*type="checkbox"/);
+  assert.match(jsx, /<Progress [^>]*aria-valuenow="75"/);
+  assert.match(jsx, /<ProgressIndicator [^>]*75%/);
+});
+
 test('local shadcn JSX compiles in both modes with no alias imports and preserves styles, icons, scripts and SEO', () => {
   const tree = addNodeToTree(createPage(), 'root', 'Icon', () => 'icon').nodes;
   tree.icon.props.iconName = 'Badge';

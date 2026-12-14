@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useDrag, useDrop } from 'react-dnd';
 import { ArrowLeft, GripVertical, Image as ImageIcon, Layers } from 'lucide-react';
 import {
@@ -9,7 +9,6 @@ import {
   DND_NEW_COMPONENT_TYPE,
   DND_NEW_ICON_TYPE,
   DND_SAVED_COMPONENT_TYPE,
-  type EditorNode,
   type ImportedAsset,
   type NodeBlueprint,
   type NodesMap,
@@ -19,8 +18,13 @@ import {
 import { getLucideIcon } from '../constants/lucideIcons';
 import { CodeBlockPreview } from './CodeBlockPreview';
 import {
-  isContainerNodeType,
-  isDescendantOrSelf,
+  CanvasDropPreview,
+  collectContainerAndSiblingBoxes,
+  resolveCanvasDrop,
+  toViewportRelativeBox,
+  usePointerDrag,
+} from './CanvasDrop';
+import {
   isNodeHiddenInTree,
   splitIconClasses,
   splitOuterLayoutClasses,
@@ -28,7 +32,6 @@ import {
 } from '../utils/editorLogic';
 import {
   applySizeClassesToClassName,
-  computeDragSmartGuides,
   computeProposedResizeRect,
   computeResizeSmartGuides,
   extractTailwindSizeTokens,
@@ -61,7 +64,7 @@ interface DragItem {
   asset?: ImportedAsset;
 }
 
-interface CanvasNodeProps {
+interface LayerProps {
   id: string;
   nodes: NodesMap;
   selectedId: string;
@@ -72,6 +75,19 @@ interface CanvasNodeProps {
   matchingSearchIds?: ReadonlySet<string>;
   themeVars?: ThemeVariable[];
   onSelect: (id: string, additive?: boolean) => void;
+  canvasViewportRef?: React.RefObject<HTMLDivElement | null>;
+  zoom?: number;
+  onSmartGuidesChange?: (state: ActiveSmartGuidesState | null) => void;
+  onResizeNode?: (
+    nodeId: string,
+    nextClassName: string,
+    commit: boolean
+  ) => void;
+  onCommitInlineEdit?: (nodeId: string, nextContent: string) => void;
+  onEditCode?: (nodeId: string) => void;
+}
+
+interface CanvasNodeProps extends LayerProps {
   onMoveNode: (dragId: string, targetId: string, position: DropPosition) => void;
   onDropNewComponent?: (
     nodeType: NodeType,
@@ -95,119 +111,87 @@ interface CanvasNodeProps {
     targetId: string,
     position: DropPosition
   ) => void;
-  canvasViewportRef?: React.RefObject<HTMLDivElement | null>;
-  zoom?: number;
-  onSmartGuidesChange?: (state: ActiveSmartGuidesState | null) => void;
-  onResizeNode?: (
-    nodeId: string,
-    nextClassName: string,
-    commit: boolean
-  ) => void;
-  onCommitInlineEdit?: (nodeId: string, nextContent: string) => void;
-  onEditCode?: (nodeId: string) => void;
 }
 
-function toViewportRelativeBox(
-  rect: DOMRect,
-  viewportRect: DOMRect,
-  zoom: number,
-  id?: string
-): RectBox {
-  const safeZoom = zoom > 0 ? zoom : 1;
-  return {
-    id,
-    left: (rect.left - viewportRect.left) / safeZoom,
-    top: (rect.top - viewportRect.top) / safeZoom,
-    width: rect.width / safeZoom,
-    height: rect.height / safeZoom,
-  };
-}
+// Register only the canvas root. Child drop targets would let React DnD fall
+// through from an invalid nested layer to an unrelated ancestor.
+export const CanvasNode = memo(function CanvasNode(props: CanvasNodeProps) {
+  const { nodes, previewMode, canvasViewportRef } = props;
+  const { start, pointer } = usePointerDrag(props);
+  // HTML5Backend batches hover updates until the next frame, but decides the
+  // native cursor immediately. Use the actual event during that gap.
+  const dragPoint = useRef<{ x: number; y: number } | null>(null);
+  const trackPoint = useCallback((event: React.DragEvent<HTMLElement>) => {
+    dragPoint.current = { x: event.clientX, y: event.clientY };
+  }, []);
+  const [{ isOver }, drop] = useDrop<DragItem, void, { isOver: boolean }>({
+    accept: [
+      DND_ITEM_TYPE,
+      DND_NEW_COMPONENT_TYPE,
+      DND_NEW_CARD_PRESET_TYPE,
+      DND_NEW_ICON_TYPE,
+      DND_SAVED_COMPONENT_TYPE,
+      DND_LIBRARY_COMPONENT_TYPE,
+      DND_ASSET_TYPE,
+    ],
+    canDrop: (item, monitor) => {
+      if (previewMode) return false;
+      const dragId = monitor.getItemType() === DND_ITEM_TYPE ? item.id : undefined;
+      const point = dragPoint.current ?? monitor.getClientOffset();
+      return Boolean(resolveCanvasDrop(canvasViewportRef?.current, nodes, point, dragId)?.valid);
+    },
+    drop: (item, monitor) => {
+      if (previewMode || monitor.didDrop()) return;
+      const type = monitor.getItemType();
+      const dragId = type === DND_ITEM_TYPE ? item.id : undefined;
+      const target = resolveCanvasDrop(canvasViewportRef?.current, nodes, dragPoint.current ?? monitor.getClientOffset(), dragId);
+      if (!target?.valid) return;
+      const { id, position } = target;
+      if (type === DND_NEW_COMPONENT_TYPE && item.newComponentType) {
+        props.onDropNewComponent?.(item.newComponentType, id, position);
+      } else if (type === DND_NEW_CARD_PRESET_TYPE && item.isCardPreset) {
+        props.onDropCardPreset?.(id, position);
+      } else if (type === DND_NEW_ICON_TYPE && item.iconName) {
+        props.onDropNewIcon(item.iconName, id, position);
+      } else if (type === DND_SAVED_COMPONENT_TYPE && item.savedBlueprint) {
+        props.onDropSavedComponent(item.savedBlueprint, id, position);
+      } else if (type === DND_LIBRARY_COMPONENT_TYPE && item.libraryBlueprint) {
+        (props.onDropLibraryComponent ?? props.onDropSavedComponent)(item.libraryBlueprint, id, position);
+      } else if (type === DND_ASSET_TYPE && item.asset) {
+        props.onDropAsset(item.asset, id, position);
+      } else if (dragId) {
+        props.onMoveNode(dragId, id, position);
+      }
+    },
+    collect: monitor => ({ isOver: monitor.isOver() }),
+  });
 
-function collectContainerAndSiblingBoxes(
-  containerId: string,
-  excludeNodeId: string | undefined,
-  nodes: NodesMap,
-  viewportEl: HTMLDivElement | null,
-  zoom: number
-): { parentBox: RectBox; siblingBoxes: RectBox[] } | null {
-  if (!viewportEl) return null;
-  const viewportRect = viewportEl.getBoundingClientRect();
-  const containerEl = viewportEl.querySelector<HTMLElement>(
-    `[data-node-id="${containerId}"]`
+  return (
+    <>
+      <CanvasLayer
+        {...props}
+        rootDrop={previewMode ? undefined : drop}
+        onGripDown={previewMode ? undefined : start}
+        trackPoint={previewMode ? undefined : trackPoint}
+        isOver={isOver}
+      />
+      {!previewMode && (pointer || isOver) && <CanvasDropPreview {...props} pointer={pointer} />}
+    </>
   );
-  if (!containerEl) return null;
+});
 
-  const parentBox = toViewportRelativeBox(
-    containerEl.getBoundingClientRect(),
-    viewportRect,
-    zoom,
-    containerId
-  );
-
-  const containerNode = nodes[containerId];
-  const siblingBoxes: RectBox[] = [];
-  if (containerNode) {
-    for (const childId of containerNode.children) {
-      if (childId === excludeNodeId) continue;
-      const childEl = viewportEl.querySelector<HTMLElement>(
-        `[data-node-id="${childId}"]`
-      );
-      if (!childEl) continue;
-      siblingBoxes.push(
-        toViewportRelativeBox(
-          childEl.getBoundingClientRect(),
-          viewportRect,
-          zoom,
-          childId
-        )
-      );
-    }
-  }
-
-  return { parentBox, siblingBoxes };
+interface CanvasLayerProps extends LayerProps {
+  rootDrop?: (element: HTMLElement | null) => void;
+  onGripDown?: React.PointerEventHandler<HTMLElement>;
+  trackPoint?: React.DragEventHandler<HTMLElement>;
+  isOver?: boolean;
 }
 
-function isHorizontalLayout(parentNode: EditorNode | undefined): boolean {
-  const cls = parentNode?.props?.className || '';
-  const tokens = cls.split(/\s+/);
-  return tokens.some(
-    (t) => t === 'flex-row' || t === 'studio-row' || t === 'studio-grid' || t.startsWith('grid-cols-')
-  );
-}
-
-function computeDropPosition(
-  clientOffset: { x: number; y: number } | null,
-  rect: DOMRect,
-  node: EditorNode,
-  parentNode: EditorNode | undefined
-): DropPosition {
-  if (node.id === 'root') return 'inside';
-  if (!clientOffset) {
-    return isContainerNodeType(node.type) ? 'inside' : 'after';
-  }
-
-  const horizontal = isHorizontalLayout(parentNode);
-
-  if (isContainerNodeType(node.type)) {
-    const ratio = horizontal
-      ? (clientOffset.x - rect.left) / Math.max(rect.width, 1)
-      : (clientOffset.y - rect.top) / Math.max(rect.height, 1);
-
-    if (ratio < 0.22) return 'before';
-    if (ratio > 0.78) return 'after';
-    return 'inside';
-  }
-
-  if (horizontal) {
-    const middleX = rect.left + rect.width / 2;
-    return clientOffset.x < middleX ? 'before' : 'after';
-  }
-
-  const middleY = rect.top + rect.height / 2;
-  return clientOffset.y < middleY ? 'before' : 'after';
-}
-
-export const CanvasNode = memo(function CanvasNode({
+const CanvasLayer = memo(function CanvasLayer({
+  rootDrop,
+  onGripDown,
+  trackPoint,
+  isOver,
   id,
   nodes,
   selectedId,
@@ -218,29 +202,31 @@ export const CanvasNode = memo(function CanvasNode({
   matchingSearchIds,
   themeVars,
   onSelect,
-  onMoveNode,
-  onDropNewComponent,
-  onDropCardPreset,
-  onDropNewIcon,
-  onDropSavedComponent,
-  onDropLibraryComponent,
-  onDropAsset,
   canvasViewportRef,
   zoom = 1,
   onSmartGuidesChange,
   onResizeNode,
   onCommitInlineEdit,
   onEditCode,
-}: CanvasNodeProps) {
+}: CanvasLayerProps) {
   const node = nodes[id];
-  const parentNode = node?.parentId ? nodes[node.parentId] : undefined;
   const isLocked = id !== 'root' && isNodeLockedInTree(nodes, id);
   const elementRef = useRef<HTMLElement | null>(null);
+  // A fixed-size touch target belongs above the selection, within the artboard.
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    const viewport = canvasViewportRef?.current;
+    if (previewMode || selectedId !== id || !element || !viewport) return;
+    const handle = element.querySelector<HTMLElement>(':scope > [data-drag-handle]');
+    if (!handle || !window.matchMedia('(pointer: coarse)').matches) return;
+    const room = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    handle.style.setProperty('--grip-offset', `${Math.min(32, Math.max(0, room - 1))}px`);
+  }, [canvasViewportRef, previewMode, id, selectedId, zoom, nodes]);
+
   const inlineInputRef = useRef<HTMLInputElement | null>(null);
   const isResizingRef = useRef(false);
   const activeResizeCleanupRef = useRef<(() => void) | null>(null);
   const [imgError, setImgError] = useState(false);
-  const [dropPosition, setDropPosition] = useState<DropPosition | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const [isInlineEditing, setIsInlineEditing] = useState(false);
   const [inlineDraft, setInlineDraft] = useState('');
@@ -320,338 +306,14 @@ export const CanvasNode = memo(function CanvasNode({
     ]
   );
 
-  const [{ isOverShallow }, drop] = useDrop<
-    DragItem,
-    void,
-    { isOverShallow: boolean }
-  >(
-    () => ({
-      accept: [
-        DND_ITEM_TYPE,
-        DND_NEW_COMPONENT_TYPE,
-        DND_NEW_CARD_PRESET_TYPE,
-        DND_NEW_ICON_TYPE,
-        DND_SAVED_COMPONENT_TYPE,
-        DND_LIBRARY_COMPONENT_TYPE,
-        DND_ASSET_TYPE,
-      ],
-      canDrop: (item, monitor) => {
-        if (previewMode || !node || isLocked) return false;
-        const itemType = monitor.getItemType();
-        if (itemType === DND_NEW_COMPONENT_TYPE) {
-          return Boolean(item.newComponentType);
-        }
-        if (itemType === DND_NEW_CARD_PRESET_TYPE) {
-          return Boolean(item.isCardPreset);
-        }
-        if (itemType === DND_NEW_ICON_TYPE) {
-          return Boolean(item.iconName);
-        }
-        if (itemType === DND_SAVED_COMPONENT_TYPE) {
-          return Boolean(item.savedBlueprint);
-        }
-        if (itemType === DND_LIBRARY_COMPONENT_TYPE) {
-          return Boolean(item.libraryBlueprint);
-        }
-        if (itemType === DND_ASSET_TYPE) {
-          return Boolean(item.asset);
-        }
-        if (!item.id || item.id === id) return false;
-        if (isDescendantOrSelf(nodes, id, item.id)) return false;
-        return true;
-      },
-      hover: (item, monitor) => {
-        if (!monitor.isOver({ shallow: true }) || !node || isLocked) {
-          setDropPosition(null);
-          return;
-        }
-        const itemType = monitor.getItemType();
-        const isPaletteItem =
-          itemType === DND_NEW_COMPONENT_TYPE ||
-          itemType === DND_NEW_CARD_PRESET_TYPE ||
-          itemType === DND_NEW_ICON_TYPE ||
-          itemType === DND_SAVED_COMPONENT_TYPE ||
-          itemType === DND_LIBRARY_COMPONENT_TYPE ||
-          itemType === DND_ASSET_TYPE;
-        if (
-          !isPaletteItem &&
-          (!item.id || item.id === id || isDescendantOrSelf(nodes, id, item.id))
-        ) {
-          setDropPosition(null);
-          return;
-        }
-        const el = elementRef.current;
-        if (!el) return;
-        const rect = el.getBoundingClientRect();
-        const clientOffset = monitor.getClientOffset();
-        const pos = computeDropPosition(clientOffset, rect, node, parentNode);
-        setDropPosition((curr) => (curr === pos ? curr : pos));
-
-        // Emit smart snapping alignment guides relative to parent container & sibling nodes
-        if (onSmartGuidesChange && canvasViewportRef?.current && clientOffset) {
-          const viewportEl = canvasViewportRef.current;
-          const viewportRect = viewportEl.getBoundingClientRect();
-          const safeZoom = zoom > 0 ? zoom : 1;
-          const alignmentContainerId =
-            pos === 'inside' && isContainerNodeType(node.type)
-              ? id
-              : node.parentId || 'root';
-          const boxes = collectContainerAndSiblingBoxes(
-            alignmentContainerId,
-            item.id,
-            nodes,
-            viewportEl,
-            safeZoom
-          );
-          if (boxes) {
-            const draggedEl = item.id
-              ? viewportEl.querySelector<HTMLElement>(`[data-node-id="${item.id}"]`)
-              : null;
-            const dragW = draggedEl
-              ? draggedEl.getBoundingClientRect().width / safeZoom
-              : Math.min(rect.width / safeZoom, 180);
-            const dragH = draggedEl
-              ? draggedEl.getBoundingClientRect().height / safeZoom
-              : Math.min(rect.height / safeZoom, 48);
-            const pointerX = (clientOffset.x - viewportRect.left) / safeZoom;
-            const pointerY = (clientOffset.y - viewportRect.top) / safeZoom;
-            const targetBox = toViewportRelativeBox(rect, viewportRect, safeZoom, id);
-
-            // Virtual dragged box aligned to pointer, plus fallback to target slot alignment
-            const virtualDragBox: RectBox = {
-              left: pointerX - dragW / 2,
-              top: pointerY - dragH / 2,
-              width: dragW,
-              height: dragH,
-            };
-            const snapResult = computeDragSmartGuides(
-              virtualDragBox,
-              boxes.parentBox,
-              boxes.siblingBoxes,
-              12
-            );
-
-            if (snapResult.guides.length > 0) {
-              onSmartGuidesChange({
-                guides: snapResult.guides,
-                activeBox: snapResult.snappedRect,
-                mode: 'drag',
-              });
-            } else {
-              // Show alignment guides for hovered target relative to its parent & siblings
-              const targetGuides = computeDragSmartGuides(
-                targetBox,
-                boxes.parentBox,
-                boxes.siblingBoxes.filter((s) => s.id !== id),
-                8
-              );
-              onSmartGuidesChange({
-                guides: targetGuides.guides,
-                activeBox: targetBox,
-                mode: 'drag',
-              });
-            }
-          }
-        }
-      },
-      drop: (item, monitor) => {
-        if (monitor.didDrop() || !node || isLocked) return;
-        const itemType = monitor.getItemType();
-        const isNewComponent = itemType === DND_NEW_COMPONENT_TYPE;
-        const isCardPreset = itemType === DND_NEW_CARD_PRESET_TYPE;
-        const isNewIcon = itemType === DND_NEW_ICON_TYPE;
-        const isSavedComponent = itemType === DND_SAVED_COMPONENT_TYPE;
-        const isLibraryComponent = itemType === DND_LIBRARY_COMPONENT_TYPE;
-        const isAsset = itemType === DND_ASSET_TYPE;
-        if (
-          !isNewComponent &&
-          !isCardPreset &&
-          !isNewIcon &&
-          !isSavedComponent &&
-          !isLibraryComponent &&
-          !isAsset &&
-          (!item.id || item.id === id || isDescendantOrSelf(nodes, id, item.id))
-        ) {
-          return;
-        }
-
-        const el = elementRef.current;
-        const pos = el
-          ? computeDropPosition(
-              monitor.getClientOffset(),
-              el.getBoundingClientRect(),
-              node,
-              parentNode
-            )
-          : dropPosition || (isContainerNodeType(node.type) ? 'inside' : 'after');
-
-        setDropPosition(null);
-        onSmartGuidesChange?.(null);
-        if (isNewComponent && item.newComponentType) {
-          onDropNewComponent?.(item.newComponentType, id, pos);
-        } else if (isCardPreset && item.isCardPreset) {
-          onDropCardPreset?.(id, pos);
-        } else if (isNewIcon && item.iconName) {
-          onDropNewIcon(item.iconName, id, pos);
-        } else if (isSavedComponent && item.savedBlueprint) {
-          onDropSavedComponent(item.savedBlueprint, id, pos);
-        } else if (isLibraryComponent && item.libraryBlueprint) {
-          (onDropLibraryComponent ?? onDropSavedComponent)(
-            item.libraryBlueprint,
-            id,
-            pos
-          );
-        } else if (isAsset && item.asset) {
-          onDropAsset(item.asset, id, pos);
-        } else if (item.id) {
-          onMoveNode(item.id, id, pos);
-        }
-      },
-      collect: (monitor) => ({
-        isOverShallow: monitor.isOver({ shallow: true }),
-      }),
-    }),
-    [
-      id,
-      node,
-      parentNode,
-      nodes,
-      previewMode,
-      isLocked,
-      dropPosition,
-      zoom,
-      canvasViewportRef,
-      onSmartGuidesChange,
-      onMoveNode,
-      onDropNewComponent,
-      onDropCardPreset,
-      onDropNewIcon,
-      onDropSavedComponent,
-      onDropLibraryComponent,
-      onDropAsset,
-    ]
-  );
-
-  useEffect(() => {
-    if (!isOverShallow && dropPosition !== null) {
-      setDropPosition(null);
-      onSmartGuidesChange?.(null);
-    }
-  }, [isOverShallow, dropPosition, onSmartGuidesChange]);
-
   const attachRef = useCallback(
     (el: HTMLElement | null) => {
       elementRef.current = el;
-      if (previewMode || isLocked) {
-        drag(null);
-        drop(null);
-        return;
-      }
-      if (id !== 'root') {
-        drag(el);
-      } else {
-        drag(null);
-      }
-      drop(el);
+      drag(!previewMode && !isLocked && id !== 'root' ? el : null);
+      rootDrop?.(el);
     },
-    [drag, drop, id, previewMode, isLocked]
+    [drag, rootDrop, id, previewMode, isLocked]
   );
-
-  if (!node) return null;
-  if (id !== 'root' && isNodeHiddenInTree(nodes, id)) return null;
-
-  const isSelected =
-    !previewMode && !isLocked && (selectedId === id || selectedIds.includes(id));
-  const isMultiSelected =
-    !previewMode && !isLocked && selectedIds.length > 1 && selectedIds.includes(id);
-  const isSearchHighlighted = !previewMode && highlightedNodeId === id;
-  const isSearchMatch = !previewMode && Boolean(matchingSearchIds?.has(id));
-  const isRoot = id === 'root';
-  const horizontal = isHorizontalLayout(parentNode);
-
-  const handleClick = (e: React.MouseEvent) => {
-    if (previewMode) return;
-    e.stopPropagation();
-    if (isLocked) return;
-    onSelect(id, e.shiftKey || e.ctrlKey || e.metaKey);
-  };
-
-  const canShowDragHandle = !previewMode && !isRoot && !isLocked;
-
-  const editorOutlineClass = previewMode
-    ? ''
-    : isLocked
-      ? 'relative cursor-default select-none'
-      : isSearchHighlighted
-        ? 'ring-2 ring-amber-400 ring-offset-2 shadow-[0_0_0_4px_rgba(251,191,36,0.28)] relative z-20 cursor-grab active:cursor-grabbing'
-        : isMultiSelected
-          ? 'ring-2 ring-violet-500 ring-offset-1 relative z-10 cursor-grab active:cursor-grabbing'
-          : isSelected
-            ? isRoot
-              ? 'ring-2 ring-inset ring-blue-500 rounded-2xl relative z-10'
-              : 'ring-2 ring-blue-500 ring-offset-1 relative z-10 cursor-grab active:cursor-grabbing'
-            : isSearchMatch
-              ? 'ring-1 ring-amber-300 relative z-10 transition-shadow duration-150 cursor-grab active:cursor-grabbing'
-              : isRoot
-                ? 'relative transition-shadow duration-150 cursor-pointer'
-                : 'hover:ring-1 hover:ring-blue-300 relative transition-shadow duration-150 cursor-grab active:cursor-grabbing';
-
-  const hoverDragHandleClass =
-    canShowDragHandle && !isDragging
-      ? '[&:hover:not(:has([data-node-id]:hover))>[data-drag-handle]]:opacity-100 [&:hover:not(:has([data-node-id]:hover))>[data-drag-handle]]:pointer-events-auto'
-      : '';
-
-  const dragStateClass = !previewMode && isDragging ? 'opacity-40' : '';
-
-  const dropIndicatorClass =
-    !previewMode && !isLocked && isOverShallow && dropPosition
-      ? dropPosition === 'inside'
-        ? isRoot
-          ? 'ring-2 ring-inset ring-blue-500 bg-blue-50/30 rounded-2xl'
-          : 'ring-2 ring-blue-500 bg-blue-50/40'
-        : dropPosition === 'before'
-          ? horizontal
-            ? 'shadow-[-3px_0_0_0_#2563eb]'
-            : 'shadow-[0_-3px_0_0_#2563eb]'
-          : horizontal
-            ? 'shadow-[3px_0_0_0_#2563eb]'
-            : 'shadow-[0_3px_0_0_#2563eb]'
-      : '';
-
-  const rootFillClass = isRoot ? 'flex-1' : '';
-  const guideOutlineClass =
-    !previewMode && showGuides
-      ? isRoot
-        ? 'outline-1 outline-dashed outline-indigo-400/75 -outline-offset-2'
-        : 'outline-1 outline-dashed outline-indigo-400/75 -outline-offset-1'
-      : '';
-  const baseClassName =
-    `${canvasClassName(node.props.className)} ${rootFillClass} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim();
-
-  const dndDataProps = {
-    ...getSafeDomMetadataAttrs(node.htmlAttrs),
-    style: inlineReactStyle(node.htmlAttrs?.style),
-    'data-node-id': id,
-    'data-node-type': node.type,
-    'data-selected': isSelected ? 'true' : undefined,
-    'data-locked': isLocked ? 'true' : undefined,
-    'data-search-highlighted': isSearchHighlighted ? 'true' : undefined,
-    'data-search-match': isSearchMatch ? 'true' : undefined,
-    'data-guides': !previewMode && showGuides ? 'on' : undefined,
-    'data-drop-position':
-      !previewMode && !isLocked && isOverShallow && dropPosition
-        ? dropPosition
-        : undefined,
-    draggable: isLocked ? false : undefined,
-  };
-
-  const canShowResizeHandles =
-    !previewMode &&
-    !isRoot &&
-    !isLocked &&
-    isSelected &&
-    !isMultiSelected &&
-    Boolean(onResizeNode);
 
   const startResize = useCallback(
     (direction: ResizeHandleDirection, e: React.PointerEvent<HTMLSpanElement>) => {
@@ -801,6 +463,86 @@ export const CanvasNode = memo(function CanvasNode({
     [id, node, nodes, zoom, canvasViewportRef, onResizeNode, onSmartGuidesChange]
   );
 
+  if (!node) return null;
+  if (id !== 'root' && isNodeHiddenInTree(nodes, id)) return null;
+
+  const isSelected =
+    !previewMode && !isLocked && (selectedId === id || selectedIds.includes(id));
+  const isMultiSelected =
+    !previewMode && !isLocked && selectedIds.length > 1 && selectedIds.includes(id);
+  const isSearchHighlighted = !previewMode && highlightedNodeId === id;
+  const isSearchMatch = !previewMode && Boolean(matchingSearchIds?.has(id));
+  const isRoot = id === 'root';
+
+  const handleClick = (e: React.MouseEvent) => {
+    if (previewMode) return;
+    e.stopPropagation();
+    if (isLocked) return;
+    onSelect(id, e.shiftKey || e.ctrlKey || e.metaKey);
+  };
+
+  const canShowDragHandle = !previewMode && !isRoot && !isLocked;
+
+  const editorOutlineClass = previewMode
+    ? ''
+    : isLocked
+      ? 'relative cursor-default select-none'
+      : isSearchHighlighted
+        ? 'ring-2 ring-amber-400 ring-offset-2 shadow-[0_0_0_4px_rgba(251,191,36,0.28)] relative z-20 cursor-grab active:cursor-grabbing'
+        : isMultiSelected
+          ? 'ring-2 ring-violet-500 ring-offset-1 relative z-10 cursor-grab active:cursor-grabbing'
+          : isSelected
+            ? isRoot
+              ? 'ring-2 ring-inset ring-blue-500 rounded-2xl relative z-10'
+              : 'ring-2 ring-blue-500 ring-offset-1 relative z-10 cursor-grab active:cursor-grabbing'
+            : isSearchMatch
+              ? 'ring-1 ring-amber-300 relative z-10 transition-shadow duration-150 cursor-grab active:cursor-grabbing'
+              : isRoot
+                ? 'relative transition-shadow duration-150 cursor-pointer'
+                : 'hover:ring-1 hover:ring-blue-300 relative transition-shadow duration-150 cursor-grab active:cursor-grabbing';
+
+  const hoverDragHandleClass =
+    canShowDragHandle && !isDragging
+      ? '[@media(hover:hover)]:[&:hover:not(:has([data-node-id]:hover))>[data-drag-handle]]:opacity-100 [@media(hover:hover)]:[&:hover:not(:has([data-node-id]:hover))>[data-drag-handle]]:pointer-events-auto'
+      : '';
+
+  const dragStateClass = !previewMode && isDragging ? 'opacity-40' : '';
+
+  const rootFillClass = isRoot ? 'flex-1' : '';
+  const guideOutlineClass =
+    !previewMode && showGuides
+      ? isRoot
+        ? 'outline-1 outline-dashed outline-indigo-400/75 -outline-offset-2'
+        : 'outline-1 outline-dashed outline-indigo-400/75 -outline-offset-1'
+      : '';
+  const baseClassName =
+    `${canvasClassName(node.props.className)} ${rootFillClass} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass}`.trim();
+
+  const dndDataProps = {
+    ...getSafeDomMetadataAttrs(node.htmlAttrs),
+    style: inlineReactStyle(node.htmlAttrs?.style),
+    'data-node-id': id,
+    'data-node-type': node.type,
+    'data-selected': isSelected ? 'true' : undefined,
+    'data-locked': isLocked ? 'true' : undefined,
+    'data-search-highlighted': isSearchHighlighted ? 'true' : undefined,
+    'data-search-match': isSearchMatch ? 'true' : undefined,
+    'data-guides': !previewMode && showGuides ? 'on' : undefined,
+    onPointerDownCapture: onGripDown,
+    onDragEnterCapture: trackPoint,
+    onDragOverCapture: trackPoint,
+    onDropCapture: trackPoint,
+    draggable: isLocked ? false : undefined,
+  };
+
+  const canShowResizeHandles =
+    !previewMode &&
+    !isRoot &&
+    !isLocked &&
+    isSelected &&
+    !isMultiSelected &&
+    Boolean(onResizeNode);
+
   const stopResizeDragCollision = (e: React.DragEvent<HTMLSpanElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -910,15 +652,16 @@ export const CanvasNode = memo(function CanvasNode({
     <span
       data-drag-handle="true"
       aria-hidden="true"
-      title="Przeciągnij, aby zmienić kolejność"
-      className={`absolute -top-2.5 ${canShowResizeHandles ? 'right-4' : 'right-2'} z-30 inline-flex items-center justify-center w-5 h-5 rounded-md bg-white border border-slate-200 text-slate-500 shadow-sm hover:text-blue-600 hover:border-blue-300 hover:bg-blue-50 cursor-grab active:cursor-grabbing opacity-0 pointer-events-none transition-opacity duration-150 select-none`}
+      title="Drag to move layer"
+      style={{ zoom: zoom > 0 ? 1 / zoom : 1 }}
+      className={`absolute -top-2.5 ${canShowResizeHandles ? 'right-4' : 'right-2'} z-30 inline-flex items-center justify-center w-5 h-5 rounded-md bg-white border border-slate-200 text-slate-500 shadow-sm hover:text-blue-600 hover:border-blue-300 hover:bg-blue-50 cursor-grab active:cursor-grabbing touch-none transition-opacity duration-150 select-none pointer-coarse:size-9 pointer-coarse:-top-[var(--grip-offset,8px)] pointer-coarse:right-[min(1rem,15%)] pointer-coarse:[&>svg]:size-5 ${isSelected && !isDragging ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
     >
       <GripVertical className="w-3.5 h-3.5 pointer-events-none" />
     </span>
   ) : null;
 
   const renderedChildNodes = node.children.map((childId) => (
-    <CanvasNode
+    <CanvasLayer
       key={childId}
       id={childId}
       nodes={nodes}
@@ -930,13 +673,6 @@ export const CanvasNode = memo(function CanvasNode({
       matchingSearchIds={matchingSearchIds}
       themeVars={themeVars}
       onSelect={onSelect}
-      onMoveNode={onMoveNode}
-      onDropNewComponent={onDropNewComponent}
-      onDropCardPreset={onDropCardPreset}
-      onDropNewIcon={onDropNewIcon}
-      onDropSavedComponent={onDropSavedComponent}
-      onDropLibraryComponent={onDropLibraryComponent}
-      onDropAsset={onDropAsset}
       canvasViewportRef={canvasViewportRef}
       zoom={zoom}
       onSmartGuidesChange={onSmartGuidesChange}
@@ -1064,14 +800,14 @@ export const CanvasNode = memo(function CanvasNode({
             <div
               data-testid="empty-canvas-cue"
               className={`flex-1 flex flex-col items-center justify-center min-h-[420px] px-6 py-12 text-center border-2 border-dashed rounded-xl transition-colors pointer-events-none select-none col-span-full ${
-                isOverShallow
+                isOver
                   ? 'border-blue-400 bg-blue-50/60'
                   : 'border-slate-300/90 bg-slate-50/50'
               }`}
             >
               <div
                 className={`w-12 h-12 rounded-xl border flex items-center justify-center mb-4 transition-colors ${
-                  isOverShallow
+                  isOver
                     ? 'bg-blue-100 border-blue-300 text-blue-700'
                     : 'bg-white border-slate-200 text-slate-600 shadow-xs'
                 }`}
@@ -1079,7 +815,7 @@ export const CanvasNode = memo(function CanvasNode({
                 <Layers className="w-5 h-5" aria-hidden="true" />
               </div>
               <h3 className="text-sm font-semibold text-slate-800 mb-1.5">
-                {isOverShallow
+                {isOver
                   ? 'Upuść element na płótno'
                   : 'Płótno jest jeszcze puste'}
               </h3>
@@ -1203,7 +939,7 @@ export const CanvasNode = memo(function CanvasNode({
           {resizeHandles}
           <input
             type={node.htmlAttrs?.type}
-            className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
+            className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass}`.trim()}
             placeholder={node.props.placeholder}
             readOnly
           />
@@ -1258,7 +994,7 @@ export const CanvasNode = memo(function CanvasNode({
           {dragHandle}
           {resizeHandles}
           <img
-            className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass} ${dropIndicatorClass}`.trim()}
+            className={`${canvasClassName(innerClassName)} ${editorOutlineClass} ${guideOutlineClass}`.trim()}
             src={node.props.src}
             alt={node.htmlAttrs?.alt ?? (node.name || 'Element graficzny')}
             referrerPolicy="no-referrer"
@@ -1278,7 +1014,7 @@ export const CanvasNode = memo(function CanvasNode({
           {...dndDataProps}
           data-icon-name={node.props.iconName || 'Star'}
           onClick={handleClick}
-          className={`${canvasClassName(wrapperClassName)} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass} ${dropIndicatorClass}`.trim()}
+          className={`${canvasClassName(wrapperClassName)} ${editorOutlineClass} ${guideOutlineClass} ${hoverDragHandleClass} ${dragStateClass}`.trim()}
         >
           {dragHandle}
           {resizeHandles}

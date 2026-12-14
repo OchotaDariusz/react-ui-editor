@@ -9,6 +9,9 @@ import { AutoSaveToast } from './components/AutoSaveToast';
 import { CanvasBreadcrumb } from './components/CanvasBreadcrumb';
 import { CanvasNode } from './components/CanvasNode';
 import { CanvasRulers } from './components/CanvasRulers';
+import { CompactCanvasTools } from './components/CompactCanvasTools';
+import { siblingMove } from './utils/layerMoves';
+import { canPlaceLayer } from './utils/canvasDrop';
 import { CanvasStatusBar } from './components/CanvasStatusBar';
 import { CodeExportView } from './components/CodeExportView';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
@@ -371,7 +374,9 @@ export default function App() {
   const selectedId = selectedIds[selectedIds.length - 1] || 'root';
 
   const [leftTab, setLeftTab] = useState<LeftTab>('components');
-  const [viewport, setViewport] = useState<ViewportMode>('desktop');
+  const [viewport, setViewport] = useState<ViewportMode>(() =>
+    window.matchMedia('(max-width: 540px)').matches ? 'mobile' : 'desktop'
+  );
   const [customCanvasWidth, setCustomCanvasWidth] = useState<number | null>(null);
   const canvasWidth = customCanvasWidth ?? (viewport === 'mobile' ? 375 : viewport === 'tablet' ? 768 : 1024);
   const [zoom, setZoom] = useState<number>(DEFAULT_ZOOM);
@@ -466,6 +471,22 @@ export default function App() {
     useState<StyleClipboardPayload | null>(null);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const canvasViewportRef = useRef<HTMLDivElement | null>(null);
+  const revealLayer = useCallback((id: string) => {
+    requestAnimationFrame(() => {
+      const element = canvasViewportRef.current?.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+      element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+  }, []);
+  const previousTree = useRef(nodes);
+  useEffect(() => {
+    const inserted = !previousTree.current[selectedId] && nodes[selectedId];
+    previousTree.current = nodes;
+    if (inserted && compactWorkspace && !leftSidebarCollapsed) {
+      dismissDrawer();
+      revealLayer(selectedId);
+    }
+  }, [nodes, selectedId, compactWorkspace, leftSidebarCollapsed, dismissDrawer, revealLayer]);
+
   const changeViewport = useCallback((mode: ViewportMode) => {
     setViewport(mode);
     setCustomCanvasWidth(null);
@@ -875,10 +896,18 @@ export default function App() {
       if (!result.createdId) return;
       if (mode === 'replace') resetSource();
       commitNodes(result.nodes);
-      setSelectedIds([result.createdId]);
+      if (mode === 'replace' && options?.flattenChildrenOnReplace && result.nodes.root.children.length > 1) {
+        // The next insertion should be a sibling of the page sections.
+        setSelectedIds(['root']);
+        setMultiSelectMode(false);
+        if (compactWorkspace) dismissDrawer();
+        canvasScrollRef.current?.scrollTo(0, 0);
+      } else {
+        setSelectedIds([result.createdId]);
+      }
       recordComponentHistory(result.nodes, result.createdId, 'added');
     },
-    [nodes, selectedId, commitNodes, recordComponentHistory]
+    [nodes, selectedId, commitNodes, recordComponentHistory, resetSource, compactWorkspace, dismissDrawer]
   );
 
   const handleSaveCurrentPageTemplate = useCallback(
@@ -1275,18 +1304,14 @@ export default function App() {
 
   const handleMoveNode = useCallback(
     (dragId: string, targetId: string, position: DropPosition) => {
-      if (
-        isNodeLockedInTree(nodes, dragId) ||
-        isNodeLockedInTree(nodes, targetId)
-      ) {
-        return;
-      }
+      if (!canPlaceLayer(nodes, dragId, targetId, position)) return;
       commitNodes((prev) =>
         moveNodeRelativeToTarget(prev, dragId, targetId, position)
       );
       setSelectedIds([dragId]);
+      revealLayer(dragId);
     },
-    [nodes, commitNodes]
+    [nodes, commitNodes, revealLayer]
   );
 
   const handleDropNewIcon = useCallback(
@@ -1565,6 +1590,14 @@ export default function App() {
 
       if (previewMode || showCode) return;
 
+      if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey &&
+          (e.key === 'ArrowUp' || e.key === 'ArrowDown') && selectedIds.length === 1 && selectedId !== 'root') {
+        e.preventDefault();
+        const move = siblingMove(nodes, selectedId, e.key === 'ArrowUp' ? -1 : 1);
+        if (move) handleMoveNode(selectedId, move.targetId, move.position);
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'c') {
         e.preventDefault();
         handleCopySelectedStyle();
@@ -1623,6 +1656,7 @@ export default function App() {
     handleCopySelectedStyle,
     handlePasteStyleToSelected,
     handleDuplicateSelectedNode,
+    handleMoveNode,
     handleDeleteSelectedNode,
     handleBulkDeleteNodes,
     handleClearMultiSelect,
@@ -2124,7 +2158,7 @@ export default function App() {
         <style id="editor-arbitrary-size-vars">{arbitrarySizeCssRules}</style>
       )}
       <style id="editor-responsive-canvas" data-responsive-canvas>{responsiveCanvasCss}</style>
-      <div className="flex h-screen w-full bg-slate-100 font-sans text-slate-900 overflow-hidden">
+      <div className="flex h-dvh w-full bg-slate-100 font-sans text-slate-900 overflow-hidden">
         {compactWorkspace && (!leftSidebarCollapsed || !rightSidebarCollapsed) && (
           <button type="button" aria-label="Close workspace panel" className="fixed inset-0 z-30 bg-slate-950/40" onClick={dismissDrawer} />
         )}
@@ -2174,7 +2208,15 @@ export default function App() {
             selectedIds={selectedIds}
             highlightedNodeId={highlightedNodeId}
             matchingSearchIds={matchingSearchIds}
+            onMoveNode={handleMoveNode}
             onSelectNode={handleSelectNode}
+            onChooseLayer={(id, additive) => {
+              handleSelectNode(id, additive);
+              if (!additive && !multiSelectMode) {
+                if (compactWorkspace) dismissDrawer();
+                revealLayer(id);
+              }
+            }}
             onToggleNodeVisibility={handleToggleNodeVisibility}
             onToggleNodeLock={handleToggleNodeLock}
             onGroupNodesIntoContainer={handleGroupNodesIntoContainer}
@@ -2463,6 +2505,16 @@ export default function App() {
               onDuplicate={handleDuplicateSelectedNode}
               onDelete={selectedIds.length > 1 ? handleBulkDeleteNodes : handleDeleteSelectedNode}
               onGroup={() => handleGroupNodesIntoContainer(selectedIds)}
+            />
+          )}
+
+          {compactWorkspace && !showCode && !responsivePreview && !previewMode && !codeWorkspaceOpen && (
+            <CompactCanvasTools
+              nodes={nodes}
+              selectedId={selectedIds.length === 1 && !isNodeLockedInTree(nodes, selectedId) ? selectedId : 'root'}
+              onMove={handleMoveNode}
+              onBrowse={(tab) => { setLeftTab(tab); setLeftSidebarCollapsed(false); }}
+              onInspect={() => setRightSidebarCollapsed(false)}
             />
           )}
 
