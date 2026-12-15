@@ -2,6 +2,14 @@
  * Safe localStorage read/write helpers that handle SSR/restricted storage contexts cleanly.
  */
 
+export function getLocalStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function readStoredJson<T>(
   key: string,
   fallback: T,

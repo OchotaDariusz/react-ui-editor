@@ -97,3 +97,19 @@ test('pasting from another system, raw markup and phone overrides follow the pro
   assert.match(generateFrameworkHtml(pasted, style), /@media \(width < 768px\)/);
   assert.match(generateFrameworkJsx(pasted, style), /studio-phone-p-2/);
 });
+
+test('opening saved Material cards migrates the original Tailwind presets and preserves custom classes', () => {
+  const page = changePageFramework(initial, 'material');
+  const style = page.root.projectStyle!;
+  const card = frameworkLibrary('material', style.bootstrapVersion).find(item => item.id === 'mui9-card')!;
+  const nodes = insertLibraryComponentAtSelection(page, 'root', card.blueprint).nodes;
+  const title = Object.values(nodes).find(node => node.name === 'MUI Card Title')!;
+  const body = Object.values(nodes).find(node => node.name === 'MUI Card Body')!;
+  assert.equal(title.props.className, 'studio-card-title');
+  title.props.className = 'text-lg font-semibold text-slate-900';
+  body.props.className = 'text-sm text-slate-600 custom';
+  const restored = openStyledPage(nodes, style);
+  assert.equal(restored[title.id].props.className, 'studio-card-title');
+  assert.equal(restored[body.id].props.className, 'text-sm text-slate-600 custom');
+  assert.equal(title.props.className, 'text-lg font-semibold text-slate-900');
+});

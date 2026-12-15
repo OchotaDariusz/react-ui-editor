@@ -1204,7 +1204,7 @@ export function getClassAutocompleteSuggestions(
 
 export function getDeclarationAutocompleteSuggestions(
   rawCssText: string,
-  version: TailwindVersion | null,
+  _version: TailwindVersion | null,
   discoveredVars: DiscoveredStylesheetInfo['cssVariables'],
   limit = 8
 ): CssAutocompleteItem[] {

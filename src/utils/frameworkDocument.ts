@@ -23,7 +23,12 @@ interface DocumentOptions {
 function layoutCss(framework: UiGraphicFramework, canvas: boolean) {
   if (framework !== 'bootstrap' && framework !== 'material') return '';
   const query = canvas ? '@container studio-canvas' : '@media';
-  return `
+  const materialCss = framework === 'material' ? `
+.studio-full { width: 100%; }
+.studio-card-title { margin: 0; font-size: 1.125rem; line-height: 1.75rem; font-weight: 600; color: #0f172a; }
+.studio-card-description { margin: 0; font-size: .875rem; line-height: 1.25rem; color: #475569; }
+` : '';
+  return `${materialCss}
 .studio-page, .studio-stack { display: flex; flex-direction: column; min-width: 0; gap: 1rem; }
 .studio-page { padding: 1rem; background: var(--color-surface, white); color: var(--color-text, #1d1b20); }
 .studio-row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
@@ -41,12 +46,22 @@ ${query} (min-width: 768px) {
 `;
 }
 
+export function scopeCanvasCss(css: string) {
+  if (!css) return '';
+  return `@scope ([data-canvas-artboard="true"]) {\n${css}\n}`;
+}
+
 export function frameworkCanvasCss(nodes: NodesMap, options: DocumentOptions) {
   const { uiFramework, bootstrapVersion = '5.2.3', themeVars = [] } = options;
-  const frameworkCss = uiFramework === 'bootstrap'
-    ? buildCanvasFrameworkScopedCss(bootstrapVersion, themeVars)
-    : uiFramework === 'shadcn' ? buildShadcnCss(themeVars) : '';
-  return [frameworkCss, layoutCss(uiFramework, true), studioResponsiveCss(nodes, true)].filter(Boolean).join('\n');
+  // Bootstrap selectors already include the artboard itself. Nesting those
+  // in @scope would require a second artboard inside the first one.
+  const bootstrap = uiFramework === 'bootstrap' ? buildCanvasFrameworkScopedCss(bootstrapVersion, themeVars) : '';
+  const scoped = [
+    uiFramework === 'shadcn' ? buildShadcnCss(themeVars) : '',
+    layoutCss(uiFramework, true),
+    studioResponsiveCss(nodes, true),
+  ].filter(Boolean).join('\n');
+  return [bootstrap, scopeCanvasCss(scoped)].filter(Boolean).join('\n');
 }
 
 function documentCss(nodes: NodesMap, options: DocumentOptions) {
@@ -78,9 +93,11 @@ export function generateFrameworkJsx(nodes: NodesMap, options: DocumentOptions) 
   const { uiFramework, themeVars = [], bootstrapVersion = '5.2.3', pretty = true, seo } = options;
   const sharedCss = documentCss(nodes, options);
   if (uiFramework === 'shadcn') return generateShadcnReactJsxExport(nodes, themeVars, pretty, seo, sharedCss);
-  const css = [buildThemeCssRules(themeVars, nodes), sharedCss, buildElementCustomStyleCssRules(nodes)]
+  const css = [buildThemeCssRules(themeVars, nodes, '[data-node-id="root"]'), sharedCss, buildElementCustomStyleCssRules(nodes)]
     .filter(Boolean).join('\n');
   if (uiFramework === 'material') return generateMuiReactJsxExport(nodes, themeVars, pretty, css);
-  const cssImport = uiFramework === 'bootstrap' ? `@import url("${getBootstrapAssets(bootstrapVersion).cssUrl}");\n` : '';
-  return generateReactJSX(nodes, seo, pretty ? 'pretty' : 'minified', { css: cssImport + css });
+  return generateReactJSX(nodes, seo, pretty ? 'pretty' : 'minified', {
+    css,
+    bootstrapStylesheet: uiFramework === 'bootstrap' ? getBootstrapAssets(bootstrapVersion).cssUrl : undefined,
+  });
 }

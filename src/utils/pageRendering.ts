@@ -32,8 +32,10 @@ export function pageCssRules(nodes: NodesMap): string {
   return codeStyles('root', css).replace(/<\/style/gi, '<\\/style');
 }
 
-export function pageStyleJsx(nodes: NodesMap): string {
-  const css = pageCssRules(nodes);
+export function pageStyleJsx(nodes: NodesMap, styles = ''): string {
+  // An implicit scope uses the style element's parent, even for repeated page IDs.
+  const rules = [styles, pageCssRules(nodes)].filter(Boolean).join('\n');
+  const css = rules ? `@scope {\n${rules}\n}` : '';
   return css ? `<style>{${scriptJson(css)}}</style>` : '';
 }
 

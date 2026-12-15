@@ -593,6 +593,7 @@ export const toggleNodeVisibilityInTree = (
 };
 
 export interface ReactExportOptions {
+  bootstrapStylesheet?: string;
   css?: string;
   /** Local component source and the node IDs rendered by those components. */
   components?: {
@@ -690,7 +691,28 @@ export const generateReactJSX = (
   const cleanDesc = seo?.description?.trim();
   const cleanCanonical = seo?.canonicalUrl?.trim();
   const codeEffect = reactCodeEffect(nodes);
-  const pageStyle = (css ? `<style>{${scriptJson(css)}}</style>` : '') + pageStyleJsx(nodes);
+  const pageStyle = pageStyleJsx(nodes, css);
+  const start = pageStyle ? '<div style={{display:"contents"}}>' : '<>';
+  const end = pageStyle ? '</div>' : '</>';
+  // Keep Bootstrap's global reset and utilities inside this export. Mount the
+  // page only once the portal exists so its script refs are ready on mount.
+  const boundary = options.bootstrapStylesheet ? `import { createPortal } from 'react-dom';
+export default function GeneratedUI() {
+  const [shadow, setShadow] = React.useState(null);
+  const attach = React.useCallback(host => {
+    if (host) setShadow(host.shadowRoot || host.attachShadow({ mode: 'open' }));
+  }, []);
+  return <div ref={attach}>{shadow && createPortal(<>
+    <link rel="stylesheet" crossOrigin="anonymous" href={${scriptJson(options.bootstrapStylesheet)}} onLoad={event => {
+      const sheet = event.currentTarget.sheet;
+      const root = Array.from(sheet.cssRules).find(rule => rule.selectorText === ':root');
+      if (root) sheet.insertRule(':host {' + root.style.cssText + '}');
+    }} />
+    <BootstrapPage />
+  </>, shadow)}</div>;
+}
+` : '';
+  const declaration = boundary ? boundary + 'function BootstrapPage' : 'export default function GeneratedUI';
   const includeSelectors = Boolean(pageStyle || codeEffect);
 
   if (formatMode === 'minified') {
@@ -716,10 +738,10 @@ export const generateReactJSX = (
     const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false, includeSelectors, Boolean(codeEffect), components);
     const bodyMin =
       seoMinParts.length > 0
-        ? `<>${seoMinParts.join('')}${rootMarkupMin}</>`
+        ? `${start}${seoMinParts.join('')}${rootMarkupMin}${end}`
         : rootMarkupMin;
     const compactEffect = codeEffect.replace(/\n\s*/g, ' ');
-    return `import React from'react';${iconImportMin}${components?.source ?? ''}export default function GeneratedUI(){${compactEffect}return(${bodyMin});}`;
+    return `import React from'react';${iconImportMin}${components?.source ?? ''}${declaration.replace(/\n\s*/g, ' ')}(){${compactEffect}return(${bodyMin});}`;
   }
 
   const iconImport =
@@ -746,9 +768,9 @@ export const generateReactJSX = (
 
   if (seoLines.length > 0) {
     const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true, includeSelectors, Boolean(codeEffect), components);
-    return `import React from 'react';\n${iconImport}\n${components?.source ?? ''}export default function GeneratedUI() {\n${codeEffect}  return (\n    <>\n${seoLines.join(
+    return `import React from 'react';\n${iconImport}\n${components?.source ?? ''}${declaration}() {\n${codeEffect}  return (\n    ${start}\n${seoLines.join(
       '\n'
-    )}\n${rootMarkup}    </>\n  );\n}\n`;
+    )}\n${rootMarkup}    ${end}\n  );\n}\n`;
   }
 
   return `import React from 'react';\n${iconImport}\n${components?.source ?? ''}export default function GeneratedUI() {\n${codeEffect}  return (\n${buildNodeJSX(
@@ -1163,7 +1185,8 @@ const escapeCssClassName = (cls: string): string =>
 
 export const buildThemeCssRules = (
   themeVars: ThemeVariable[],
-  nodes?: NodesMap
+  nodes?: NodesMap,
+  scope = ':root'
 ): string => {
   const rootDeclarations: string[] = [];
   const utilityRules: string[] = [];
@@ -1192,7 +1215,7 @@ export const buildThemeCssRules = (
   const parts: string[] = [];
 
   if (rootDeclarations.length > 0) {
-    parts.push(`:root {\n${rootDeclarations.join('\n')}\n}`);
+    parts.push(`${scope} {\n${rootDeclarations.join('\n')}\n}`);
     if (utilityRules.length > 0) {
       parts.push(utilityRules.join('\n'));
     }
@@ -1233,29 +1256,17 @@ export const removeTailwindTokenAt = (
   return tokens.filter((_, idx) => idx !== indexToRemove).join(' ');
 };
 
-const VALID_NODE_TYPES = new Set<NodeType>([
-  'CodeBlock',
-  'Container',
-  'Grid',
-  'Heading',
-  'Text',
-  'Button',
-  'Badge',
-  'Input',
-  'Image',
-  'Icon',
-]);
+type TreeValidation = { ok: true; nodes: NodesMap } | { ok: false; error: string };
 
-export const parseNodesJson = (
-  jsonText: string
-): { ok: true; nodes: NodesMap } | { ok: false; error: string } => {
-  let parsed: unknown;
+export const parseNodesJson = (jsonText: string): TreeValidation => {
   try {
-    parsed = JSON.parse(jsonText);
+    return validateNodesMap(JSON.parse(jsonText));
   } catch {
     return { ok: false, error: 'Nieprawidłowy format JSON.' };
   }
+};
 
+export const validateNodesMap = (parsed: unknown): TreeValidation => {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, error: 'Drzewo JSON musi być obiektem mapy węzłów.' };
   }
@@ -1265,22 +1276,50 @@ export const parseNodesJson = (
     return { ok: false, error: 'Brak wymaganej gałęzi głównej "root".' };
   }
 
-  for (const [key, val] of Object.entries(candidate)) {
-    if (!val || typeof val !== 'object' || Array.isArray(val)) {
+  // Follow the same links as the canvas, requiring exactly one path to every node.
+  const pending: Array<{ key: string; parentId: string | null }> = [
+    { key: 'root', parentId: null },
+  ];
+  const visited = new Set<string>();
+  while (pending.length) {
+    const { key, parentId } = pending.pop()!;
+    if (visited.has(key)) {
+      return { ok: false, error: `Węzeł "${key}" występuje w drzewie więcej niż raz.` };
+    }
+    visited.add(key);
+    const value = candidate[key];
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
       return { ok: false, error: `Nieprawidłowa struktura węzła "${key}".` };
     }
-    const node = val as Partial<EditorNode>;
-    if (typeof node.id !== 'string' || node.id !== key) {
+    const node = value as Partial<EditorNode>;
+    if (!key || key in Object.prototype || node.id !== key) {
       return { ok: false, error: `Węzeł "${key}" ma niezgodne pole "id".` };
     }
-    if (!node.type || !VALID_NODE_TYPES.has(node.type)) {
+    if (node.parentId !== parentId) {
+      return { ok: false, error: `Węzeł "${key}" ma niezgodne pole "parentId".` };
+    }
+    if (
+      typeof node.name !== 'string' ||
+      (node.content !== undefined && typeof node.content !== 'string')
+    ) {
+      return { ok: false, error: `Węzeł "${key}" ma nieprawidłową nazwę lub treść.` };
+    }
+    if (typeof node.type !== 'string' || !Object.hasOwn(ELEMENT_TEMPLATES, node.type)) {
       return {
         ok: false,
-        error: `Węzeł "${key}" ma nieobsługiwany typ "${String(node.type)}".`,
+        error: `Węzeł "${key}" ma nieobsługiwany typ ${JSON.stringify(node.type)}.`,
       };
     }
-    if (!node.props || typeof node.props !== 'object' || Array.isArray(node.props)) {
-      return { ok: false, error: `Węzeł "${key}" musi zawierać obiekt "props".` };
+    if (key === 'root' && !isContainerNodeType(node.type)) {
+      return { ok: false, error: 'Węzeł "root" musi być kontenerem lub siatką.' };
+    }
+    if (
+      !node.props ||
+      typeof node.props !== 'object' ||
+      Array.isArray(node.props) ||
+      Object.values(node.props).some(prop => typeof prop !== 'string')
+    ) {
+      return { ok: false, error: `Węzeł "${key}" musi zawierać obiekt "props" z wartościami tekstowymi.` };
     }
     if (!Array.isArray(node.children)) {
       return {
@@ -1289,15 +1328,18 @@ export const parseNodesJson = (
       };
     }
     for (const childId of node.children) {
-      if (typeof childId !== 'string' || !candidate[childId]) {
+      if (typeof childId !== 'string' || !Object.hasOwn(candidate, childId)) {
         return {
           ok: false,
-          error: `Węzeł "${key}" odwołuje się do nieistniejącego dziecka "${String(
-            childId
-          )}".`,
+          error: `Węzeł "${key}" odwołuje się do nieistniejącego dziecka ${JSON.stringify(childId)}.`,
         };
       }
+      pending.push({ key: childId, parentId: key });
     }
+  }
+
+  if (visited.size !== Object.keys(candidate).length) {
+    return { ok: false, error: 'Drzewo zawiera węzły poza gałęzią "root".' };
   }
 
   return { ok: true, nodes: candidate as NodesMap };

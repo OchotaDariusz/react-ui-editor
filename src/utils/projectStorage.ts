@@ -9,6 +9,10 @@ import type {
   ThemeVariable,
   UiGraphicFramework,
 } from '../types/editor';
+import type { StorageLike } from './autoSave';
+import { validateNodesMap } from './editorLogic';
+import { getLocalStorage, readStoredString, writeStoredString } from './storage';
+import { isUiGraphicFramework } from './uiFrameworkEngine';
 
 export const SAVED_PROJECTS_STORAGE_KEY = 'react_ui_editor_saved_projects_v1';
 export const ACTIVE_PROJECT_ID_STORAGE_KEY =
@@ -39,45 +43,36 @@ function deepClone<T>(value: T): T {
 }
 
 export function loadSavedThemeMode(): ThemeMode {
-  try {
-    if (typeof window === 'undefined') return 'light';
-    const raw = window.localStorage.getItem(DARK_MODE_STORAGE_KEY);
-    if (raw === 'dark' || raw === 'light') return raw;
-  } catch {
-    // Ignore storage read errors
-  }
-  return 'light';
+  return readStoredString<ThemeMode>(DARK_MODE_STORAGE_KEY, 'light', ['dark', 'light']);
 }
 
 export function persistThemeMode(mode: ThemeMode): void {
-  try {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(DARK_MODE_STORAGE_KEY, mode);
-    }
-  } catch {
-    // Ignore storage write errors
-  }
+  writeStoredString(DARK_MODE_STORAGE_KEY, mode);
 }
 
 export function loadSavedTargetFramework(): TargetFramework {
-  try {
-    if (typeof window === 'undefined') return 'react';
-    const raw = window.localStorage.getItem(TARGET_FRAMEWORK_STORAGE_KEY);
-    if (raw === 'html5' || raw === 'react') return raw;
-  } catch {
-    // Ignore storage read errors
-  }
-  return 'react';
+  return readStoredString<TargetFramework>(TARGET_FRAMEWORK_STORAGE_KEY, 'react', ['html5', 'react']);
 }
 
 export function persistTargetFramework(framework: TargetFramework): void {
-  try {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(TARGET_FRAMEWORK_STORAGE_KEY, framework);
-    }
-  } catch {
-    // Ignore storage write errors
-  }
+  writeStoredString(TARGET_FRAMEWORK_STORAGE_KEY, framework);
+}
+
+export function projectFramework(project: Partial<ProjectCaptureInput>): UiGraphicFramework {
+  const framework = project.uiFramework ?? project.nodes?.root?.projectStyle?.uiFramework;
+  if (isUiGraphicFramework(framework)) return framework;
+  return project.enableMd2 || project.enableMd3 ? 'material' : 'tailwind';
+}
+
+export function isThemeVariableList(value: unknown): value is ThemeVariable[] {
+  return Array.isArray(value) && value.every(item =>
+    item &&
+    typeof item.id === 'string' &&
+    typeof item.name === 'string' &&
+    typeof item.label === 'string' &&
+    typeof item.value === 'string' &&
+    (item.category === 'color' || item.category === 'fontSize')
+  );
 }
 
 export function sanitizeProjectName(rawName: string): string {
@@ -101,7 +96,7 @@ export function createSavedProjectRecord(
   return {
     id,
     name: sanitizeProjectName(input.name),
-    description: input.description?.trim() || existingRecord?.description || '',
+    description: input.description?.trim() ?? existingRecord?.description ?? '',
     createdAt: existingRecord?.createdAt ?? timestamp,
     updatedAt: timestamp,
     nodeCount,
@@ -116,7 +111,7 @@ export function createSavedProjectRecord(
     targetFramework:
       input.targetFramework ?? existingRecord?.targetFramework ?? 'react',
     uiFramework:
-      input.uiFramework ?? existingRecord?.uiFramework ?? 'tailwind',
+      input.uiFramework ?? existingRecord?.uiFramework ?? projectFramework(input),
   };
 }
 
@@ -129,17 +124,17 @@ export function upsertSavedProject(
     ? projects.find((item) => item.id === targetId)
     : undefined;
 
-  const saved = createSavedProjectRecord(
-    { ...input, id: existing?.id ?? targetId },
-    existing
-  );
+  const saved = createSavedProjectRecord(input, existing);
+  return { projects: mergeSavedProject(projects, saved), saved };
+}
 
-  const withoutExisting = projects.filter((item) => item.id !== saved.id);
-  const nextProjects = [saved, ...withoutExisting].sort(
+export function mergeSavedProject(
+  projects: SavedProjectRecord[],
+  saved: SavedProjectRecord
+): SavedProjectRecord[] {
+  return [saved, ...projects.filter(project => project.id !== saved.id)].sort(
     (a, b) => b.updatedAt - a.updatedAt
   );
-
-  return { projects: nextProjects, saved };
 }
 
 export function deleteSavedProject(
@@ -156,49 +151,55 @@ export function renameSavedProject(
   now = Date.now()
 ): SavedProjectRecord[] {
   const sanitized = sanitizeProjectName(nextName);
-  return projects.map((item) =>
-    item.id === projectId
-      ? { ...item, name: sanitized, updatedAt: now }
-      : item
-  );
+  const project = projects.find(item => item.id === projectId);
+  if (!project || sanitized === project.name) return projects;
+  return mergeSavedProject(projects, { ...project, name: sanitized, updatedAt: now });
 }
 
-export function loadSavedProjectsFromStorage(): SavedProjectRecord[] {
+function readProjectLibrary(storage: StorageLike) {
   try {
-    if (typeof window === 'undefined') return [];
-    const raw = window.localStorage.getItem(SAVED_PROJECTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isValidSavedProjectRecord);
+    const raw = storage.getItem(SAVED_PROJECTS_STORAGE_KEY);
+    const records: unknown = raw === null ? [] : JSON.parse(raw);
+    if (!Array.isArray(records)) return null;
+    const projects: SavedProjectRecord[] = [];
+    const unrecognized: unknown[] = [];
+    for (const record of records) {
+      if (isValidSavedProjectRecord(record)) projects.push(record);
+      else unrecognized.push(record);
+    }
+    return { projects, unrecognized };
   } catch {
-    return [];
+    return null;
   }
 }
 
-export function persistSavedProjectsToStorage(
-  projects: SavedProjectRecord[]
-): boolean {
+export function loadSavedProjectsFromStorage(): SavedProjectRecord[] {
+  const storage = getLocalStorage();
+  return storage ? readProjectLibrary(storage)?.projects ?? [] : [];
+}
+
+/** Re-read before editing so a stale tab or a pending file import keeps other projects. */
+export function updateStoredProjects(
+  update: (projects: SavedProjectRecord[]) => SavedProjectRecord[],
+  storage: StorageLike | null = getLocalStorage()
+): SavedProjectRecord[] | null {
+  if (!storage) return null;
+  const library = readProjectLibrary(storage);
+  if (!library) return null;
+  const next = update(library.projects);
   try {
-    if (typeof window === 'undefined') return false;
-    window.localStorage.setItem(
+    storage.setItem(
       SAVED_PROJECTS_STORAGE_KEY,
-      JSON.stringify(projects)
+      JSON.stringify([...next, ...library.unrecognized])
     );
-    return true;
+    return next;
   } catch {
-    return false;
+    return null;
   }
 }
 
 export function loadActiveProjectId(): string | null {
-  try {
-    if (typeof window === 'undefined') return null;
-    const raw = window.localStorage.getItem(ACTIVE_PROJECT_ID_STORAGE_KEY);
-    return raw && raw.trim() ? raw.trim() : null;
-  } catch {
-    return null;
-  }
+  return readStoredString(ACTIVE_PROJECT_ID_STORAGE_KEY, '').trim() || null;
 }
 
 export function persistActiveProjectId(projectId: string | null): void {
@@ -222,10 +223,9 @@ export function isValidSavedProjectRecord(
   return Boolean(
     typeof candidate.id === 'string' &&
       typeof candidate.name === 'string' &&
-      candidate.nodes &&
-      typeof candidate.nodes === 'object' &&
-      'root' in candidate.nodes &&
-      Array.isArray(candidate.themeVars)
+      (candidate.description === undefined || typeof candidate.description === 'string') &&
+      validateNodesMap(candidate.nodes).ok &&
+      isThemeVariableList(candidate.themeVars)
   );
 }
 
@@ -260,13 +260,11 @@ export function parseImportedProjectJson(
         ? (envelope.project as Partial<SavedProjectRecord>)
         : envelope;
 
-    if (
-      !candidate.nodes ||
-      typeof candidate.nodes !== 'object' ||
-      !('root' in candidate.nodes)
-    ) {
-      return null;
-    }
+    const tree = validateNodesMap(candidate.nodes);
+    if (!tree.ok) return null;
+    const style = tree.nodes.root.projectStyle;
+    const themeVars = candidate.themeVars ?? style?.themeVars ?? [];
+    if (!isThemeVariableList(themeVars)) return null;
 
     const now = Date.now();
     return {
@@ -282,11 +280,9 @@ export function parseImportedProjectJson(
       createdAt:
         typeof candidate.createdAt === 'number' ? candidate.createdAt : now,
       updatedAt: now,
-      nodeCount: Object.keys(candidate.nodes).length,
-      nodes: deepClone(candidate.nodes as NodesMap),
-      themeVars: Array.isArray(candidate.themeVars)
-        ? deepClone(candidate.themeVars)
-        : [],
+      nodeCount: Object.keys(tree.nodes).length,
+      nodes: tree.nodes,
+      themeVars,
       seoMeta:
         candidate.seoMeta && typeof candidate.seoMeta === 'object'
           ? {
@@ -301,17 +297,12 @@ export function parseImportedProjectJson(
           : '',
       tailwindVersion: candidate.tailwindVersion === 'v3' ? 'v3' : 'v4',
       bootstrapVersion:
-        candidate.bootstrapVersion === '4.6.2' ? '4.6.2' : '5.2.3',
+        (candidate.bootstrapVersion ?? style?.bootstrapVersion) === '4.6.2' ? '4.6.2' : '5.2.3',
       enableMd2: Boolean(candidate.enableMd2),
       enableMd3: Boolean(candidate.enableMd3),
       targetFramework:
         candidate.targetFramework === 'html5' ? 'html5' : 'react',
-      uiFramework:
-        candidate.uiFramework === 'bootstrap' ||
-        candidate.uiFramework === 'shadcn' ||
-        candidate.uiFramework === 'material'
-          ? candidate.uiFramework
-          : 'tailwind',
+      uiFramework: projectFramework(candidate),
     };
   } catch {
     return null;

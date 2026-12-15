@@ -5,20 +5,17 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  FileCode2,
   Info,
   Layers,
   Palette,
   Plus,
   Search,
-  Sparkles,
   Wand2,
 } from 'lucide-react';
 import type {
   BootstrapVersion,
   EditorNode,
   MaterialNodeMeta,
-  NodesMap,
   TailwindVersion,
   ThemeVariable,
   UiGraphicFramework,
@@ -53,7 +50,6 @@ interface CustomStylesPanelProps {
   selectedId: string;
   selectedNode: EditorNode | undefined;
   isMultiSelect: boolean;
-  nodes: NodesMap;
   themeVars: ThemeVariable[];
   tailwindVersion: TailwindVersion;
   onChangeTailwindVersion: (version: TailwindVersion) => void;
@@ -98,7 +94,6 @@ export function CustomStylesPanel({
   selectedId,
   selectedNode,
   isMultiSelect,
-  nodes,
   themeVars,
   tailwindVersion,
   onChangeTailwindVersion,

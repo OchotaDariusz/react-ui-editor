@@ -26,7 +26,6 @@ import type {
   EditorNode,
   InspectorTab,
   MaterialNodeMeta,
-  NodeBlueprint,
   NodesMap,
   SeoMetadata,
   TailwindVersion,
@@ -114,7 +113,6 @@ interface InspectorPanelProps {
   onAppendBulkClasses: (extraClasses: string) => void;
   onClearMultiSelect: () => void;
   onBulkDeleteNodes: () => void;
-  onChangeVariant: (variantId: string) => void;
   onReplaceNodes: (nextNodes: NodesMap) => void;
   onUpdateNodeClassById: (nodeId: string, nextClassName: string) => void;
   onSelectNode: (nodeId: string) => void;
@@ -343,7 +341,6 @@ export function InspectorPanel({
   onAppendBulkClasses,
   onClearMultiSelect,
   onBulkDeleteNodes,
-  onChangeVariant,
   onReplaceNodes,
   onUpdateNodeClassById,
   onSelectNode,
@@ -595,7 +592,6 @@ export function InspectorPanel({
           key={uiFramework}
           selectedNode={selectedNode}
           isMultiSelect={isMultiSelect}
-          nodes={nodes}
           themeVars={themeVars}
           tailwindVersion={tailwindVersion}
           onChangeTailwindVersion={onChangeTailwindVersion}

@@ -135,8 +135,8 @@ html.dark select:not([data-canvas-artboard] *) {
   border-color: #334155;
 }
 
-html.dark input::placeholder:not([data-canvas-artboard] *),
-html.dark textarea::placeholder:not([data-canvas-artboard] *) {
+html.dark input:not([data-canvas-artboard] *)::placeholder,
+html.dark textarea:not([data-canvas-artboard] *)::placeholder {
   color: #64748b;
 }
 

@@ -14,30 +14,33 @@ import {
   X,
 } from 'lucide-react';
 import type { SavedProjectRecord } from '../types/editor';
+import { sanitizeProjectName } from '../utils/projectStorage';
 
 interface ProjectLibraryModalProps {
-  isOpen: boolean;
   onClose: () => void;
   projects: SavedProjectRecord[];
-  activeProjectId: string | null;
+  activeProject: SavedProjectRecord | null;
+  errorMessage: string | null;
+  onError: (message: string) => void;
   defaultProjectName: string;
   onSaveProject: (options: {
     name: string;
     description: string;
     asNew: boolean;
-  }) => void;
+  }) => SavedProjectRecord | null;
   onOpenProject: (project: SavedProjectRecord) => void;
-  onRenameProject: (projectId: string, nextName: string) => void;
+  onRenameProject: (projectId: string, nextName: string) => boolean;
   onDeleteProject: (projectId: string) => void;
   onDownloadProjectFile: (project: SavedProjectRecord) => void;
-  onImportProjectFile: (rawJson: string) => boolean;
+  onImportProjectFile: (rawJson: string) => SavedProjectRecord | null;
 }
 
 export function ProjectLibraryModal({
-  isOpen,
   onClose,
   projects,
-  activeProjectId,
+  activeProject,
+  errorMessage,
+  onError,
   defaultProjectName,
   onSaveProject,
   onOpenProject,
@@ -46,9 +49,6 @@ export function ProjectLibraryModal({
   onDownloadProjectFile,
   onImportProjectFile,
 }: ProjectLibraryModalProps) {
-  const activeProject =
-    projects.find((item) => item.id === activeProjectId) ?? null;
-
   const [nameInput, setNameInput] = useState(
     activeProject?.name || defaultProjectName
   );
@@ -57,23 +57,9 @@ export function ProjectLibraryModal({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (isOpen && !wasOpenRef.current) {
-      setNameInput(activeProject?.name || defaultProjectName);
-      setDescInput(activeProject?.description || '');
-      setErrorMessage(null);
-      setStatusMessage(null);
-      setEditingId(null);
-    }
-    wasOpenRef.current = isOpen;
-  }, [isOpen, activeProject?.name, activeProject?.description, defaultProjectName]);
-
-  useEffect(() => {
-    if (!isOpen) return;
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
@@ -81,9 +67,7 @@ export function ProjectLibraryModal({
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
+  }, [onClose]);
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const filteredProjects = projects.filter((proj) => {
@@ -94,23 +78,38 @@ export function ProjectLibraryModal({
     );
   });
 
+  const showSavedProject = (project: SavedProjectRecord, message: string) => {
+    setNameInput(project.name);
+    setDescInput(project.description ?? '');
+    setEditingId(null);
+    setStatusMessage(message);
+  };
+
   const handleSaveSubmit = (asNew: boolean) => {
     const cleanName = nameInput.trim();
     if (!cleanName) {
-      setErrorMessage('Podaj nazwę projektu przed zapisaniem.');
+      onError('Podaj nazwę projektu przed zapisaniem.');
       return;
     }
-    setErrorMessage(null);
-    onSaveProject({
+    const saved = onSaveProject({
       name: cleanName,
       description: descInput.trim(),
       asNew,
     });
-    setStatusMessage(
+    if (!saved) return;
+    showSavedProject(
+      saved,
       asNew
-        ? `Zapisano nowy projekt „${cleanName}”.`
-        : `Zaktualizowano projekt „${cleanName}”.`
+        ? `Zapisano nowy projekt „${saved.name}”.`
+        : `Zaktualizowano projekt „${saved.name}”.`
     );
+  };
+
+  const handleRename = (projectId: string) => {
+    if (!editingName.trim() || !onRenameProject(projectId, editingName)) return;
+    if (projectId === activeProject?.id) setNameInput(sanitizeProjectName(editingName));
+    setEditingId(null);
+    setStatusMessage(null);
   };
 
   const handleFileChange = async (
@@ -121,15 +120,11 @@ export function ProjectLibraryModal({
     if (!file) return;
     try {
       const content = await file.text();
-      const ok = onImportProjectFile(content);
-      if (ok) {
-        setErrorMessage(null);
-        setStatusMessage(`Zaimportowano i otwarto projekt z pliku „${file.name}”.`);
-      } else {
-        setErrorMessage('Wybrany plik nie jest prawidłowym projektem React UI Studio.');
-      }
+      if (!fileInputRef.current) return;
+      const imported = onImportProjectFile(content);
+      if (imported) showSavedProject(imported, `Zaimportowano i otwarto projekt z pliku „${file.name}”.`);
     } catch {
-      setErrorMessage('Nie udało się odczytać wybranego pliku projektu.');
+      if (fileInputRef.current) onError('Nie udało się odczytać wybranego pliku projektu.');
     }
   };
 
@@ -153,6 +148,12 @@ export function ProjectLibraryModal({
       aria-modal="true"
       aria-label="Zapisz i otwórz projekty"
       data-testid="project-library-modal"
+      onKeyDown={event => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+          event.preventDefault();
+          handleSaveSubmit(!activeProject);
+        }
+      }}
       className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
@@ -352,7 +353,7 @@ export function ProjectLibraryModal({
                 className="space-y-2 max-h-72 overflow-y-auto pr-0.5"
               >
                 {filteredProjects.map((project) => {
-                  const isActive = project.id === activeProjectId;
+                  const isActive = project.id === activeProject?.id;
                   const isEditingThis = editingId === project.id;
                   return (
                     <div
@@ -373,10 +374,10 @@ export function ProjectLibraryModal({
                               value={editingName}
                               onChange={(e) => setEditingName(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' && editingName.trim()) {
-                                  onRenameProject(project.id, editingName);
-                                  setEditingId(null);
+                                if (e.key === 'Enter') {
+                                  handleRename(project.id);
                                 } else if (e.key === 'Escape') {
+                                  e.stopPropagation();
                                   setEditingId(null);
                                 }
                               }}
@@ -386,12 +387,7 @@ export function ProjectLibraryModal({
                             <button
                               type="button"
                               aria-label="Zatwierdź nazwę"
-                              onClick={() => {
-                                if (editingName.trim()) {
-                                  onRenameProject(project.id, editingName);
-                                }
-                                setEditingId(null);
-                              }}
+                              onClick={() => handleRename(project.id)}
                               className="p-1 bg-blue-600 text-white rounded hover:bg-blue-700"
                             >
                               <Check className="w-3 h-3" />
@@ -475,7 +471,10 @@ export function ProjectLibraryModal({
                           data-testid={`project-delete-btn-${project.id}`}
                           aria-label={`Usuń projekt ${project.name}`}
                           title="Usuń zapisany projekt"
-                          onClick={() => onDeleteProject(project.id)}
+                          onClick={() => {
+                            setStatusMessage(null);
+                            onDeleteProject(project.id);
+                          }}
                           className="p-1.5 bg-white hover:bg-red-50 border border-slate-200 hover:border-red-200 text-slate-500 hover:text-red-600 rounded-lg transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
