@@ -9,8 +9,11 @@ import {
   MoreHorizontal,
   Unlock,
 } from 'lucide-react';
-import type { NodesMap } from '../types/editor';
-import { isNodeHiddenInTree } from '../utils/editorLogic';
+import { useDrag, useDrop } from 'react-dnd';
+import { DND_ITEM_TYPE, type NodesMap } from '../types/editor';
+import { canPlaceLayer, dropPositionAt, type Point } from '../utils/canvasDrop';
+import type { MoveLayer } from '../utils/layerMoves';
+import { isContainerNodeType, isNodeHiddenInTree } from '../utils/editorLogic';
 import { isNodeLockedInTree } from '../utils/alignAndLock';
 import { getNodeComments } from '../utils/nodeComments';
 
@@ -22,6 +25,7 @@ interface LayerTreeItemProps {
   depth?: number;
   highlightedNodeId?: string | null;
   matchingSearchIds?: ReadonlySet<string>;
+  onMove: MoveLayer;
   onSelect: (id: string, additive?: boolean) => void;
   onToggleVisibility: (id: string) => void;
   onToggleLock: (id: string) => void;
@@ -50,6 +54,7 @@ export const LayerTreeItem = memo(function LayerTreeItem({
   highlightedNodeId,
   matchingSearchIds,
   onSelect,
+  onMove,
   onToggleVisibility,
   onToggleLock,
   onOpenContextMenu,
@@ -57,6 +62,37 @@ export const LayerTreeItem = memo(function LayerTreeItem({
   const [expanded, setExpanded] = useState(true);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const node = nodes[id];
+  const draggable = Boolean(node?.parentId) && !isNodeLockedInTree(nodes, id) && !isNodeHiddenInTree(nodes, id);
+  const [{ dragging }, drag] = useDrag(() => ({
+    type: DND_ITEM_TYPE,
+    item: { id, parentId: node?.parentId, type: node?.type },
+    canDrag: draggable,
+    collect: (monitor) => ({ dragging: monitor.isDragging() }),
+  }), [draggable, id, node?.parentId, node?.type]);
+
+  const [{ position }, drop] = useDrop(() => {
+    const placement = (sourceId: string, point: Point | null) => {
+      if (!node || !point || !rowRef.current) return;
+      const slot = id === 'root' ? 'inside' : dropPositionAt(point,
+        rowRef.current.getBoundingClientRect(), { horizontal: false, reverse: false }, isContainerNodeType(node.type));
+      return canPlaceLayer(nodes, sourceId, id, slot) ? slot : undefined;
+    };
+    return {
+      accept: DND_ITEM_TYPE,
+      canDrop: (item: { id: string }, monitor) => Boolean(placement(item.id, monitor.getClientOffset())),
+      drop: (item: { id: string }, monitor) => {
+        const slot = placement(item.id, monitor.getClientOffset());
+        if (!slot) return;
+        if (slot === 'inside') setExpanded(true);
+        onMove(item.id, id, slot);
+      },
+      collect: (monitor) => ({
+        position: monitor.isOver() ? placement(monitor.getItem<{ id: string }>().id, monitor.getClientOffset()) : undefined,
+      }),
+    };
+  }, [node, nodes, id, onMove]);
+  drop(rowRef);
+
   const isHighlighted = Boolean(node && highlightedNodeId === id);
 
   useEffect(() => {
@@ -103,6 +139,12 @@ export const LayerTreeItem = memo(function LayerTreeItem({
       <div
         ref={rowRef}
         data-testid={`layer-item-${id}`}
+        data-layer-drop={position}
+        style={{
+          opacity: dragging ? 0.4 : 1,
+          boxShadow: position === 'inside' ? 'inset 0 0 0 2px #2563eb'
+            : position ? `inset 0 ${position === 'before' ? 2 : -2}px #2563eb` : undefined,
+        }}
         data-layer-hidden={isEffectivelyHidden ? 'true' : undefined}
         data-layer-locked={isEffectivelyLocked ? 'true' : undefined}
         data-layer-highlighted={isHighlighted ? 'true' : undefined}
@@ -138,21 +180,23 @@ export const LayerTreeItem = memo(function LayerTreeItem({
 
         <button
           type="button"
+          ref={(el) => { if (draggable) drag(el); }}
+          aria-keyshortcuts={draggable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
           title={
             isEffectivelyLocked
               ? 'Element zablokowany — kliknij kłódkę, aby odblokować'
-              : undefined
+              : draggable ? 'Drag to move · Alt + ↑ / ↓ to reorder' : label
           }
           onClick={(e) => {
             if (isEffectivelyLocked) return;
             onSelect(id, e.shiftKey || e.ctrlKey || e.metaKey);
           }}
-          className={`flex-1 min-w-0 flex items-center justify-between gap-1.5 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded ${
+          className={`flex-1 min-w-0 flex items-center justify-between gap-1.5 py-0.5 [@media(pointer:coarse)]:min-h-9 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded ${
             isEffectivelyHidden
               ? 'opacity-50'
               : isEffectivelyLocked
                 ? 'opacity-65 cursor-not-allowed'
-                : ''
+                : draggable ? 'cursor-grab active:cursor-grabbing' : ''
           }`}
         >
           <span className={`truncate ${isEffectivelyHidden ? 'line-through' : ''}`}>
@@ -170,7 +214,7 @@ export const LayerTreeItem = memo(function LayerTreeItem({
                 <span>{comments.length}</span>
               </span>
             )}
-            <span className="text-[10px] text-slate-400 font-mono tabular-nums">
+            <span className="hidden min-[1101px]:inline text-[10px] text-slate-400 font-mono tabular-nums">
               {metadata}
             </span>
           </span>
@@ -276,6 +320,7 @@ export const LayerTreeItem = memo(function LayerTreeItem({
               highlightedNodeId={highlightedNodeId}
               matchingSearchIds={matchingSearchIds}
               onSelect={onSelect}
+              onMove={onMove}
               onToggleVisibility={onToggleVisibility}
               onToggleLock={onToggleLock}
               onOpenContextMenu={onOpenContextMenu}

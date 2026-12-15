@@ -4,7 +4,8 @@ import type {
   SeoMetadata,
   ThemeVariable,
 } from '../types/editor';
-import { codeStyles, withRuntime } from './codeWorkspace';
+import { codeMarkup, withRuntime } from './codeWorkspace';
+import { containerTag, defaultTypeAttr, formatNodeHtmlAttrs, headingTag, pageCssRules, textTag } from './pageRendering';
 import {
   buildThemeCssRules,
   isContainerNodeType,
@@ -86,43 +87,24 @@ const buildNodeHtml = (
   ctx: HtmlBuildContext = { semanticHtml5: false, usedH1: false }
 ): string => {
   const node = nodes[id];
-  if (!node) return '';
+  if (!node || (id !== 'root' && node.hidden)) return '';
   const props = node.props || {};
   const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
   const hasOverrides =
     node.themeOverrides && Object.keys(node.themeOverrides).length > 0;
-  const hasCustomCss = Boolean(
-    node.customStyleCss && node.customStyleCss.trim().length > 0
-  );
   let attrStr = cleanClass ? ` class="${escapeXmlAttr(cleanClass)}"` : '';
-  {
-    attrStr += ` data-node-id="${escapeXmlAttr(id)}"`;
-  }
+  attrStr += ` data-node-id="${escapeXmlAttr(id)}"`;
   if (hasOverrides) {
     attrStr += ` data-theme-scope="${escapeXmlAttr(id)}"`;
   }
-  if (node.htmlAttrs) {
-    for (const [k, v] of Object.entries(node.htmlAttrs)) {
-      if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(k) && typeof v === 'string') {
-        attrStr += ` ${k}="${escapeXmlAttr(v)}"`;
-      }
-    }
-  }
-
-  if (node.type === 'Input' && props.placeholder) {
-    attrStr += ` placeholder="${escapeXmlAttr(props.placeholder)}"`;
-  }
-  if (node.type === 'Image' && props.src) {
-    attrStr += ` src="${escapeXmlAttr(props.src)}" alt="${escapeXmlAttr(
-      node.name || 'image'
-    )}"`;
-  }
-
+  attrStr += formatNodeHtmlAttrs(node);
   if (node.type === 'CodeBlock') {
-    return `${indent}<div${attrStr}><style>${codeStyles(id, props.codeCss || '').replace(/<\/style/gi, '<\\/style')}</style>${props.codeHtml || ''}</div>\n`;
+    return `${indent}<div${attrStr}>${codeMarkup(id, props)}</div>\n`;
   }
   if (isContainerNodeType(node.type)) {
-    const tag = ctx.semanticHtml5 ? resolveSemanticContainerTag(node, id) : 'div';
+    const tag = ctx.semanticHtml5 && !node.props.htmlTag
+      ? resolveSemanticContainerTag(node, id)
+      : containerTag(node);
     if (node.children.length === 0) {
       return `${indent}<${tag}${attrStr}></${tag}>\n`;
     }
@@ -133,23 +115,24 @@ const buildNodeHtml = (
   }
 
   if (node.type === 'Heading') {
-    const headingTag =
-      ctx.semanticHtml5 && !ctx.usedH1 ? ((ctx.usedH1 = true), 'h1') : 'h2';
-    return `${indent}<${headingTag}${attrStr}>${escapeXmlText(node.content || '')}</${headingTag}>\n`;
+    const tag = ctx.semanticHtml5 && !ctx.usedH1 && !node.props.htmlTag ? 'h1' : headingTag(node);
+    if (tag === 'h1') ctx.usedH1 = true;
+    return `${indent}<${tag}${attrStr}>${escapeXmlText(node.content || '')}</${tag}>\n`;
   }
   if (node.type === 'Text') {
-    return `${indent}<p${attrStr}>${escapeXmlText(node.content || '')}</p>\n`;
+    const tag = textTag(node);
+    return `${indent}<${tag}${attrStr}>${escapeXmlText(node.content || '')}</${tag}>\n`;
   }
   if (node.type === 'Badge') {
     return `${indent}<span${attrStr}>${escapeXmlText(node.content || '')}</span>\n`;
   }
   if (node.type === 'Button') {
-    return `${indent}<button type="button"${attrStr}>${escapeXmlText(
+    return `${indent}<button${defaultTypeAttr(node)}${attrStr}>${escapeXmlText(
       node.content || ''
     )}</button>\n`;
   }
   if (node.type === 'Input') {
-    return `${indent}<input type="text"${attrStr} />\n`;
+    return `${indent}<input${defaultTypeAttr(node)}${attrStr} />\n`;
   }
   if (node.type === 'Image') {
     return `${indent}<img${attrStr} />\n`;
@@ -183,6 +166,7 @@ export const generateHtmlExport = (
   options?: {
     sharedThemeCss?: string;
     bootstrapVersion?: BootstrapVersion;
+    tailwindVersion?: 'v3' | 'v4';
     semanticHtml5?: boolean;
     includeScripts?: boolean;
   }
@@ -202,6 +186,7 @@ export const generateHtmlExport = (
     baseThemeCss,
     scopedOverridesCss,
     sharedCss,
+    pageCssRules(nodes),
     elementCustomCss,
     usedAnimationKeyframesCss,
   ]
@@ -225,12 +210,15 @@ export const generateHtmlExport = (
     );
   }
 
-  headLines.push('  <script src="https://cdn.tailwindcss.com"></script>');
   if (options?.bootstrapVersion) {
     const bsAssets = getBootstrapAssets(options.bootstrapVersion);
     headLines.push(
       `  <link rel="stylesheet" href="${escapeXmlAttr(bsAssets.cssUrl)}" data-bootstrap-version="${options.bootstrapVersion}" />`
     );
+  } else {
+    const browser = options?.tailwindVersion === 'v4'
+      ? 'https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4' : 'https://cdn.tailwindcss.com';
+    headLines.push(`  <script src="${browser}"></script>`);
   }
   if (themeCss) {
     headLines.push('  <style>');
@@ -258,7 +246,7 @@ export const generateHtmlExport = (
 
   const documentHtml = `<!DOCTYPE html>\n<html lang="pl">\n<head>\n${headLines.join(
     '\n'
-  )}\n</head>\n<body class="bg-slate-50 min-h-screen antialiased">\n${bodyMarkup}${scriptFooter}</body>\n</html>\n`;
+  )}\n</head>\n<body class="${options?.bootstrapVersion ? 'bg-light' : 'bg-slate-50 min-h-screen antialiased'}">\n${bodyMarkup}${scriptFooter}</body>\n</html>\n`;
   return options?.includeScripts === false ? documentHtml : withRuntime(documentHtml, nodes);
 };
 

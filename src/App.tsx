@@ -1,12 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyCode } from './utils/codeWorkspace';
-const CodeWorkspace = lazy(() => import('./components/CodeWorkspace'));
+import { applyCode, hasCode } from './utils/codeWorkspace';
+import { usePageSource } from './hooks/usePageSource';
+import { pageCssRules } from './utils/pageRendering';
+import { PageSourcePanel } from './components/PageSourcePanel';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { AutoSaveToast } from './components/AutoSaveToast';
 import { CanvasBreadcrumb } from './components/CanvasBreadcrumb';
 import { CanvasNode } from './components/CanvasNode';
 import { CanvasRulers } from './components/CanvasRulers';
+import { CompactCanvasTools } from './components/CompactCanvasTools';
+import { siblingMove } from './utils/layerMoves';
+import { canPlaceLayer } from './utils/canvasDrop';
 import { CanvasStatusBar } from './components/CanvasStatusBar';
 import { CodeExportView } from './components/CodeExportView';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
@@ -15,7 +20,10 @@ import { FigmaModal, type FigmaModalTab } from './components/FigmaModal';
 import { InspectorPanel } from './components/InspectorPanel';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { LeftSidebar } from './components/LeftSidebar';
-import { MuiReactPagePreview } from './components/MaterialNodeRenderer';
+import { changePageFramework, openStyledPage, updateStyledPage } from './utils/projectStyle';
+import { generateFrameworkHtml, generateFrameworkJsx, frameworkCanvasCss } from './utils/frameworkDocument';
+import { canvasPageCss } from './utils/responsiveCanvas';
+import type { NodesUpdater } from './utils/editorHistory';
 import { ProjectLibraryModal } from './components/ProjectLibraryModal';
 import { ResponsivePreview } from './components/ResponsivePreview';
 import { SmartGuidesOverlay } from './components/SmartGuidesOverlay';
@@ -83,10 +91,6 @@ import type {
   ViewportMode,
 } from './types/editor';
 import {
-  adaptNewlyCreatedNodesToFramework,
-  buildCanvasFrameworkScopedCss,
-  convertCanvasTreeToFramework,
-  convertSingleNodeToFramework,
   loadSavedUiGraphicFramework,
   persistUiGraphicFramework,
 } from './utils/uiFrameworkEngine';
@@ -105,7 +109,6 @@ import {
   deleteNodesFromTree,
   duplicateNodeInTree,
   generateId,
-  generateReactJSX,
   getParentNodeId,
   groupNodesIntoContainer,
   insertAssetAtTarget,
@@ -161,7 +164,6 @@ import {
   buildExportFileName,
   downloadTextFile,
   exportCanvasElementAsSvg,
-  generateHtmlExport,
   generateStaticSvgExport,
   type CodePreviewFormat,
 } from './utils/exportFormats';
@@ -182,7 +184,6 @@ import {
 } from './utils/nodeComments';
 import {
   BOOTSTRAP_VERSION_STORAGE_KEY,
-  buildBootstrapPlainHtmlDocument,
 } from './utils/bootstrapSupport';
 import {
   DEFAULT_SHARED_THEME_CSS,
@@ -192,10 +193,6 @@ import {
   setNodeCustomStyleCssInTree,
 } from './utils/cssEditor';
 import {
-  MATERIAL_ENABLE_MD2_STORAGE_KEY,
-  MATERIAL_ENABLE_MD3_STORAGE_KEY,
-  buildConditionalPlainHtmlDocument,
-  generateMuiReactJsxExport,
   updateNodeMaterialMetaInTree,
 } from './utils/materialSupport';
 import type { WebpageImportResult } from './utils/webpageImporter';
@@ -233,13 +230,20 @@ import {
   toggleNodeLockInTree,
 } from './utils/alignAndLock';
 
+const CodeWorkspace = lazy(() => import('./components/CodeWorkspace'));
+
 function loadInitialHistory(): HistoryState {
   const saved = readStoredJson<NodesMap | null>(STORAGE_KEY, null, (parsed) =>
     parsed && typeof parsed === 'object' && 'root' in parsed
       ? (parsed as NodesMap)
       : null
   );
-  return { past: [], present: saved ?? INITIAL_NODES, future: [] };
+  const style = {
+    uiFramework: loadSavedUiGraphicFramework(),
+    bootstrapVersion: readStoredString<BootstrapVersion>(BOOTSTRAP_VERSION_STORAGE_KEY, '5.2.3', ['4.6.2', '5.2.3']),
+    themeVars: loadInitialThemeVars(),
+  };
+  return { past: [], present: openStyledPage(saved ?? INITIAL_NODES, style), future: [] };
 }
 
 function loadInitialThemeVars(): ThemeVariable[] {
@@ -329,10 +333,27 @@ function loadInitialAssets(): ImportedAsset[] {
 }
 
 export default function App() {
-  const { history, setHistory, commitNodes, undo: handleUndo, redo: handleRedo } = useEditorHistory(loadInitialHistory);
+  const { history, setHistory, commitNodes: commit, undo: handleUndo, redo: handleRedo } = useEditorHistory(loadInitialHistory);
   const nodes = history.present;
+  const { uiFramework, themeVars, bootstrapVersion } = nodes.root.projectStyle!;
+  const commitNodes = useCallback((update: NodesUpdater) => {
+    commit(current => updateStyledPage(current, update));
+  }, [commit]);
+  const setThemeVars = useCallback((update: ThemeVariable[] | ((prev: ThemeVariable[]) => ThemeVariable[])) => {
+    commit(tree => {
+      const current = tree.root.projectStyle!;
+      const themeVars = typeof update === 'function' ? update(current.themeVars) : update;
+      return { ...tree, root: { ...tree.root, projectStyle: { ...current, themeVars } } };
+    });
+  }, [commit]);
+  const setBootstrapVersion = useCallback((version: BootstrapVersion) => {
+    commit(tree => {
+      const style = tree.root.projectStyle!;
+      if (version === style.bootstrapVersion) return tree;
+      return openStyledPage(tree, { ...style, bootstrapVersion: version });
+    });
+  }, [commit]);
   const responsiveCanvasCss = useResponsiveCanvas(nodes);
-  const [themeVars, setThemeVars] = useState<ThemeVariable[]>(loadInitialThemeVars);
   const [seoMetadata, setSeoMetadata] = useState<SeoMetadata>(
     loadInitialSeoMetadata
   );
@@ -353,7 +374,9 @@ export default function App() {
   const selectedId = selectedIds[selectedIds.length - 1] || 'root';
 
   const [leftTab, setLeftTab] = useState<LeftTab>('components');
-  const [viewport, setViewport] = useState<ViewportMode>('desktop');
+  const [viewport, setViewport] = useState<ViewportMode>(() =>
+    window.matchMedia('(max-width: 540px)').matches ? 'mobile' : 'desktop'
+  );
   const [customCanvasWidth, setCustomCanvasWidth] = useState<number | null>(null);
   const canvasWidth = customCanvasWidth ?? (viewport === 'mobile' ? 375 : viewport === 'tablet' ? 768 : 1024);
   const [zoom, setZoom] = useState<number>(DEFAULT_ZOOM);
@@ -364,17 +387,35 @@ export default function App() {
   const { compact: compactWorkspace, leftSidebarCollapsed, rightSidebarCollapsed, setLeftSidebarCollapsed, setRightSidebarCollapsed, dismissDrawer } = useWorkspacePanels();
   const [previewMode, setPreviewMode] = useState<boolean>(false);
   const [previewRuntimeMode, setPreviewRuntimeMode] = useState<
-    'canvas' | 'html-preview' | 'mui-react-preview'
+    'canvas' | 'html-preview'
   >('canvas');
   const [responsivePreview, setResponsivePreview] = useState<boolean>(false);
   const [showCode, setShowCode] = useState<boolean>(false);
+  const source = usePageSource(nodes, commitNodes, selectedId, setSelectedIds);
+  const sourceVisible = source.open && !previewMode && !showCode && !responsivePreview;
+  const openSource = () => {
+    setShowCode(false);
+    setPreviewMode(false);
+    setResponsivePreview(false);
+    setCodeWorkspaceOpen(false);
+    source.setOpen(true);
+  };
+  const pageCss = useMemo(() => canvasPageCss(pageCssRules(nodes)), [nodes.root.props.pageCss]);
   const [codeWorkspaceOpen, setCodeWorkspaceOpen] = useState(false);
   const [codeWorkspaceLoaded, setCodeWorkspaceLoaded] = useState(false);
+  const [pageScriptsOnly, setPageScriptsOnly] = useState(false);
+  const resetSource = useCallback(() => {
+    setCodeWorkspaceLoaded(false);
+    source.resetPage();
+  }, [source.resetPage]);
+  const openCodeWorkspace = useCallback((blockId?: string) => {
+    setPageScriptsOnly(false);
+    if (blockId) setSelectedIds([blockId]);
+    setCodeWorkspaceLoaded(true);
+    setCodeWorkspaceOpen(true);
+  }, []);
   const [targetFramework, setTargetFramework] = useState<TargetFramework>(
     loadSavedTargetFramework
-  );
-  const [uiFramework, setUiFramework] = useState<UiGraphicFramework>(
-    loadSavedUiGraphicFramework
   );
   const [codeExportFormat, setCodeExportFormat] = useState<CodePreviewFormat>(
     () => (loadSavedTargetFramework() === 'html5' ? 'html' : 'react')
@@ -413,20 +454,6 @@ export default function App() {
       'v4',
     ])
   );
-  const [bootstrapVersion, setBootstrapVersion] = useState<BootstrapVersion>(
-    () =>
-      readStoredString<BootstrapVersion>(
-        BOOTSTRAP_VERSION_STORAGE_KEY,
-        '5.2.3',
-        ['4.6.2', '5.2.3']
-      )
-  );
-  const [enableMd2, setEnableMd2] = useState<boolean>(() =>
-    readStoredBoolean(MATERIAL_ENABLE_MD2_STORAGE_KEY, false)
-  );
-  const [enableMd3, setEnableMd3] = useState<boolean>(() =>
-    readStoredBoolean(MATERIAL_ENABLE_MD3_STORAGE_KEY, false)
-  );
   const [sharedThemeCss, setSharedThemeCss] = useState<string>(() =>
     readStoredString(THEME_SHARED_CSS_STORAGE_KEY, DEFAULT_SHARED_THEME_CSS)
   );
@@ -444,6 +471,22 @@ export default function App() {
     useState<StyleClipboardPayload | null>(null);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const canvasViewportRef = useRef<HTMLDivElement | null>(null);
+  const revealLayer = useCallback((id: string) => {
+    requestAnimationFrame(() => {
+      const element = canvasViewportRef.current?.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+      element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+  }, []);
+  const previousTree = useRef(nodes);
+  useEffect(() => {
+    const inserted = !previousTree.current[selectedId] && nodes[selectedId];
+    previousTree.current = nodes;
+    if (inserted && compactWorkspace && !leftSidebarCollapsed) {
+      dismissDrawer();
+      revealLayer(selectedId);
+    }
+  }, [nodes, selectedId, compactWorkspace, leftSidebarCollapsed, dismissDrawer, revealLayer]);
+
   const changeViewport = useCallback((mode: ViewportMode) => {
     setViewport(mode);
     setCustomCanvasWidth(null);
@@ -454,7 +497,19 @@ export default function App() {
     const available = (canvasScrollRef.current?.clientWidth ?? canvasWidth) - (showRulers ? 64 : 48);
     setZoom(Math.max(0.25, Math.min(1, Math.floor(available / canvasWidth * 100) / 100)));
   }, [canvasWidth, showRulers]);
-  useEffect(() => { fitCanvas(); }, [fitCanvas, leftSidebarCollapsed, rightSidebarCollapsed]);
+  useEffect(() => {
+    fitCanvas();
+    const viewport = canvasScrollRef.current;
+    if (!viewport || !window.ResizeObserver) return;
+    let width = viewport.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (viewport.clientWidth === width) return;
+      width = viewport.clientWidth;
+      fitCanvas();
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [fitCanvas, leftSidebarCollapsed, rightSidebarCollapsed, showCode, responsivePreview]);
   const nodesRef = useRef<NodesMap>(nodes);
   nodesRef.current = nodes;
 
@@ -578,13 +633,6 @@ export default function App() {
     writeStoredString(BOOTSTRAP_VERSION_STORAGE_KEY, bootstrapVersion);
   }, [bootstrapVersion]);
 
-  useEffect(() => {
-    writeStoredString(MATERIAL_ENABLE_MD2_STORAGE_KEY, String(enableMd2));
-  }, [enableMd2]);
-
-  useEffect(() => {
-    writeStoredString(MATERIAL_ENABLE_MD3_STORAGE_KEY, String(enableMd3));
-  }, [enableMd3]);
 
   useEffect(() => {
     writeStoredString(THEME_SHARED_CSS_STORAGE_KEY, sharedThemeCss);
@@ -725,34 +773,12 @@ export default function App() {
     [commitNodes]
   );
 
-  const handleInsertExternalBlueprint = useCallback(
-    (blueprint: NodeBlueprint, _label: string) => {
-      const result = insertPageTemplateIntoTree(nodes, selectedId, blueprint);
-      if (!result.createdId) return;
-      commitNodes(result.nodes);
-      setSelectedIds([result.createdId]);
-      recordComponentHistory(result.nodes, result.createdId, 'added');
-    },
-    [nodes, selectedId, commitNodes, recordComponentHistory]
-  );
 
   const handleApplyImportedWebpage = useCallback(
     (result: WebpageImportResult, mode: 'append' | 'replace') => {
-      const baseNodes =
-        mode === 'replace'
-          ? {
-              root: {
-                ...nodes.root,
-                children: [],
-              },
-            }
-          : nodes;
-      const inserted = insertPageTemplateIntoTree(
-        baseNodes,
-        mode === 'replace' ? 'root' : selectedId,
-        result.blueprint
-      );
+      const inserted = applyPageTemplateToTree(nodes, selectedId, result.blueprint, mode);
       if (!inserted.createdId) return;
+      if (mode === 'replace') resetSource();
       commitNodes(inserted.nodes);
       setSelectedIds([inserted.createdId]);
       recordComponentHistory(inserted.nodes, inserted.createdId, 'added');
@@ -808,15 +834,9 @@ export default function App() {
     (type: NodeType) => {
       const result = addNodeToTree(nodes, selectedId, type);
       if (!result.createdId) return;
-      const adaptedNodes = adaptNewlyCreatedNodesToFramework(
-        nodes,
-        result.nodes,
-        uiFramework,
-        { bootstrapVersion, tailwindVersion }
-      );
-      commitNodes(adaptedNodes);
+      commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
-      recordComponentHistory(adaptedNodes, result.createdId, 'added');
+      recordComponentHistory(result.nodes, result.createdId, 'added');
     },
     [
       nodes,
@@ -843,15 +863,9 @@ export default function App() {
   const handleAddCardPreset = useCallback(() => {
     const result = addCardPresetToTree(nodes, selectedId);
     if (!result.createdId) return;
-    const adaptedNodes = adaptNewlyCreatedNodesToFramework(
-      nodes,
-      result.nodes,
-      uiFramework,
-      { bootstrapVersion, tailwindVersion }
-    );
-    commitNodes(adaptedNodes);
+    commitNodes(result.nodes);
     setSelectedIds([result.createdId]);
-    recordComponentHistory(adaptedNodes, result.createdId, 'added');
+    recordComponentHistory(result.nodes, result.createdId, 'added');
   }, [
     nodes,
     selectedId,
@@ -880,11 +894,20 @@ export default function App() {
         options
       );
       if (!result.createdId) return;
+      if (mode === 'replace') resetSource();
       commitNodes(result.nodes);
-      setSelectedIds([result.createdId]);
+      if (mode === 'replace' && options?.flattenChildrenOnReplace && result.nodes.root.children.length > 1) {
+        // The next insertion should be a sibling of the page sections.
+        setSelectedIds(['root']);
+        setMultiSelectMode(false);
+        if (compactWorkspace) dismissDrawer();
+        canvasScrollRef.current?.scrollTo(0, 0);
+      } else {
+        setSelectedIds([result.createdId]);
+      }
       recordComponentHistory(result.nodes, result.createdId, 'added');
     },
-    [nodes, selectedId, commitNodes, recordComponentHistory]
+    [nodes, selectedId, commitNodes, recordComponentHistory, resetSource, compactWorkspace, dismissDrawer]
   );
 
   const handleSaveCurrentPageTemplate = useCallback(
@@ -910,6 +933,7 @@ export default function App() {
         { flattenChildrenOnReplace: false }
       );
       if (!inserted.createdId) return;
+      if (mode === 'replace') resetSource();
       commitNodes(inserted.nodes);
       setSelectedIds([inserted.createdId]);
       recordComponentHistory(inserted.nodes, inserted.createdId, 'added');
@@ -1280,18 +1304,14 @@ export default function App() {
 
   const handleMoveNode = useCallback(
     (dragId: string, targetId: string, position: DropPosition) => {
-      if (
-        isNodeLockedInTree(nodes, dragId) ||
-        isNodeLockedInTree(nodes, targetId)
-      ) {
-        return;
-      }
+      if (!canPlaceLayer(nodes, dragId, targetId, position)) return;
       commitNodes((prev) =>
         moveNodeRelativeToTarget(prev, dragId, targetId, position)
       );
       setSelectedIds([dragId]);
+      revealLayer(dragId);
     },
-    [nodes, commitNodes]
+    [nodes, commitNodes, revealLayer]
   );
 
   const handleDropNewIcon = useCallback(
@@ -1309,15 +1329,9 @@ export default function App() {
     (nodeType: NodeType, targetId: string, position: DropPosition) => {
       const result = insertNewNodeAtTarget(nodes, nodeType, targetId, position);
       if (!result.createdId) return;
-      const adaptedNodes = adaptNewlyCreatedNodesToFramework(
-        nodes,
-        result.nodes,
-        uiFramework,
-        { bootstrapVersion, tailwindVersion }
-      );
-      commitNodes(adaptedNodes);
+      commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
-      recordComponentHistory(adaptedNodes, result.createdId, 'added');
+      recordComponentHistory(result.nodes, result.createdId, 'added');
     },
     [
       nodes,
@@ -1333,15 +1347,9 @@ export default function App() {
     (targetId: string, position: DropPosition) => {
       const result = insertCardPresetAtTarget(nodes, targetId, position);
       if (!result.createdId) return;
-      const adaptedNodes = adaptNewlyCreatedNodesToFramework(
-        nodes,
-        result.nodes,
-        uiFramework,
-        { bootstrapVersion, tailwindVersion }
-      );
-      commitNodes(adaptedNodes);
+      commitNodes(result.nodes);
       setSelectedIds([result.createdId]);
-      recordComponentHistory(adaptedNodes, result.createdId, 'added');
+      recordComponentHistory(result.nodes, result.createdId, 'added');
     },
     [
       nodes,
@@ -1502,48 +1510,10 @@ export default function App() {
     []
   );
 
-  const handleConvertCanvasToFramework = useCallback(
-    (targetFw: UiGraphicFramework) => {
-      const converted = convertCanvasTreeToFramework(nodes, targetFw, {
-        bootstrapVersion,
-        tailwindVersion,
-      });
-      commitNodes(converted.nodes);
-      setThemeVars(converted.themeVars);
-    },
-    [nodes, bootstrapVersion, tailwindVersion, commitNodes]
-  );
-
-  const handleConvertSelectedNodeToFramework = useCallback(
-    (targetFw: UiGraphicFramework) => {
-      const current = nodes[selectedId];
-      if (!current || selectedId === 'root' || current.locked) return;
-      const convertedNode = convertSingleNodeToFramework(
-        current,
-        targetFw,
-        { bootstrapVersion, tailwindVersion },
-        nodes
-      );
-      commitNodes({
-        ...nodes,
-        [selectedId]: convertedNode,
-      });
-    },
-    [nodes, selectedId, bootstrapVersion, tailwindVersion, commitNodes]
-  );
-
-  const handleChangeUiFramework = useCallback(
-    (nextFramework: UiGraphicFramework) => {
-      setUiFramework(nextFramework);
-      const converted = convertCanvasTreeToFramework(nodes, nextFramework, {
-        bootstrapVersion,
-        tailwindVersion,
-      });
-      commitNodes(converted.nodes);
-      setThemeVars(converted.themeVars);
-    },
-    [nodes, bootstrapVersion, tailwindVersion, commitNodes]
-  );
+  const handleChangeUiFramework = useCallback((next: UiGraphicFramework) => {
+    commit(current => changePageFramework(current, next));
+    setStyleClipboard(null);
+  }, [commit]);
 
   const handleCommitInlineEdit = useCallback(
     (nodeId: string, nextContent: string) => {
@@ -1573,7 +1543,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || codeWorkspaceOpen) return;
       if (
         (e.ctrlKey || e.metaKey) &&
         e.shiftKey &&
@@ -1619,6 +1589,14 @@ export default function App() {
       }
 
       if (previewMode || showCode) return;
+
+      if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey &&
+          (e.key === 'ArrowUp' || e.key === 'ArrowDown') && selectedIds.length === 1 && selectedId !== 'root') {
+        e.preventDefault();
+        const move = siblingMove(nodes, selectedId, e.key === 'ArrowUp' ? -1 : 1);
+        if (move) handleMoveNode(selectedId, move.targetId, move.position);
+        return;
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'c') {
         e.preventDefault();
@@ -1678,6 +1656,7 @@ export default function App() {
     handleCopySelectedStyle,
     handlePasteStyleToSelected,
     handleDuplicateSelectedNode,
+    handleMoveNode,
     handleDeleteSelectedNode,
     handleBulkDeleteNodes,
     handleClearMultiSelect,
@@ -1686,6 +1665,7 @@ export default function App() {
     selectedIds,
     previewMode,
     showCode,
+    codeWorkspaceOpen,
     showShortcutsModal,
   ]);
 
@@ -1694,48 +1674,21 @@ export default function App() {
       triggerConfirmReset();
       return;
     }
+    resetSource();
     commitNodes(INITIAL_NODES);
     setSelectedIds(['root']);
     setMultiSelectMode(false);
     clearConfirmReset();
   }, [confirmReset, triggerConfirmReset, clearConfirmReset, commitNodes]);
 
-  const generatedCode = useMemo(
-    () =>
-      uiFramework === 'material'
-        ? generateMuiReactJsxExport(nodes, themeVars, isJsxPrettier)
-        : generateReactJSX(
-            nodes,
-            seoMetadata,
-            isJsxPrettier ? 'pretty' : 'minified'
-          ),
-    [uiFramework, nodes, themeVars, seoMetadata, isJsxPrettier]
-  );
-  const generatedHtml = useMemo(
-    () =>
-      uiFramework === 'bootstrap' && !Object.values(nodes).some((node) => node.sourceLibrary === 'tailwind')
-        ? buildBootstrapPlainHtmlDocument({
-            nodes,
-            bootstrapVersion,
-            themeVars,
-            sharedThemeCss,
-            seo: seoMetadata,
-          })
-        : generateHtmlExport(nodes, themeVars, seoMetadata, {
-            sharedThemeCss,
-            bootstrapVersion,
-            semanticHtml5: targetFramework === 'html5',
-          }),
-    [
-      uiFramework,
-      nodes,
-      themeVars,
-      seoMetadata,
-      sharedThemeCss,
-      bootstrapVersion,
-      targetFramework,
-    ]
-  );
+  const documentOptions = useMemo(() => ({
+    uiFramework, themeVars, bootstrapVersion, tailwindVersion, sharedThemeCss, seo: seoMetadata,
+    semanticHtml5: targetFramework === 'html5', pretty: isJsxPrettier,
+  }), [uiFramework, themeVars, bootstrapVersion, tailwindVersion, sharedThemeCss, seoMetadata, targetFramework, isJsxPrettier]);
+  const generatedCode = useMemo(() => generateFrameworkJsx(nodes, documentOptions), [nodes, documentOptions]);
+  const renderDocument = useCallback((tree: NodesMap, includeScripts = false) =>
+    generateFrameworkHtml(tree, { ...documentOptions, includeScripts }), [documentOptions]);
+  const generatedHtml = useMemo(() => renderDocument(nodes, true), [nodes, renderDocument]);
   const generatedSvg = useMemo(
     () => generateStaticSvgExport(nodes, themeVars, seoMetadata),
     [nodes, themeVars, seoMetadata]
@@ -1754,8 +1707,8 @@ export default function App() {
     [themeVars, nodes]
   );
   const canvasFrameworkScopedCss = useMemo(
-    () => buildCanvasFrameworkScopedCss(bootstrapVersion, themeVars),
-    [bootstrapVersion, themeVars]
+    () => frameworkCanvasCss(nodes, documentOptions),
+    [nodes, documentOptions]
   );
   const arbitraryGridCssRules = useMemo(
     () => buildArbitraryGridCssRules(nodes),
@@ -1770,15 +1723,8 @@ export default function App() {
     [nodes]
   );
   const plainHtmlPreviewDoc = useMemo(
-    () =>
-      uiFramework !== 'material' ? generatedHtml : buildConditionalPlainHtmlDocument({
-        nodes,
-        themeVars,
-        sharedThemeCss,
-        seo: seoMetadata,
-        bootstrapVersion,
-      }),
-    [nodes, themeVars, sharedThemeCss, seoMetadata, bootstrapVersion, generatedHtml, uiFramework]
+    () => hasCode(nodes) ? renderDocument(nodes) : generatedHtml,
+    [nodes, renderDocument, generatedHtml]
   );
 
   const handleCopyCode = useCallback(
@@ -1890,8 +1836,8 @@ export default function App() {
         sharedThemeCss,
         tailwindVersion,
         bootstrapVersion,
-        enableMd2,
-        enableMd3,
+        enableMd2: false,
+        enableMd3: false,
         targetFramework,
         uiFramework,
       });
@@ -1908,8 +1854,6 @@ export default function App() {
       sharedThemeCss,
       tailwindVersion,
       bootstrapVersion,
-      enableMd2,
-      enableMd3,
       targetFramework,
       uiFramework,
       flashProjectSaved,
@@ -1929,19 +1873,18 @@ export default function App() {
   }, [activeProject, handleSaveProject]);
 
   const handleOpenProject = useCallback((project: SavedProjectRecord) => {
+    setCodeWorkspaceOpen(false);
+    resetSource();
     const clonedNodes = JSON.parse(JSON.stringify(project.nodes)) as NodesMap;
-    setHistory({ past: [], present: clonedNodes, future: [] });
-    setThemeVars(JSON.parse(JSON.stringify(project.themeVars)));
+
     setSeoMetadata(JSON.parse(JSON.stringify(project.seoMeta)));
     setSharedThemeCss(project.sharedThemeCss);
     setTailwindVersion(project.tailwindVersion);
-    setBootstrapVersion(project.bootstrapVersion);
-    setEnableMd2(project.enableMd2);
-    setEnableMd3(project.enableMd3);
     const nextFw: TargetFramework =
       project.targetFramework === 'html5' ? 'html5' : 'react';
     setTargetFramework(nextFw);
     const nextUiFw: UiGraphicFramework =
+      project.uiFramework === 'shadcn' ||
       project.uiFramework === 'bootstrap' ||
       project.uiFramework === 'material' ||
       project.uiFramework === 'tailwind'
@@ -1949,7 +1892,11 @@ export default function App() {
         : project.enableMd3 || project.enableMd2
           ? 'material'
           : 'tailwind';
-    setUiFramework(nextUiFw);
+    const present = openStyledPage(clonedNodes, {
+      uiFramework: nextUiFw, bootstrapVersion: project.bootstrapVersion, themeVars: project.themeVars,
+    });
+    setHistory({ past: [], present, future: [] });
+    setStyleClipboard(null);
     setCodeExportFormat(nextFw === 'html5' ? 'html' : 'react');
     setActiveProjectId(project.id);
     setSelectedIds(['root']);
@@ -2038,7 +1985,8 @@ export default function App() {
           handleRedo();
           break;
         case 'toggle-code':
-          setShowCode((prev) => !prev);
+          if (sourceVisible) source.panel.onClose();
+          else openSource();
           break;
         case 'toggle-theme':
           handleToggleThemeMode();
@@ -2061,6 +2009,8 @@ export default function App() {
     handleUndo,
     handleRedo,
     handleToggleThemeMode,
+    sourceVisible,
+    source.panel.onClose,
   ]);
 
   const handleExecuteCommand = useCallback(
@@ -2095,6 +2045,7 @@ export default function App() {
           handleDuplicateSelectedNode();
           break;
         case 'cmd:auto-layout': {
+          if (uiFramework === 'bootstrap' || uiFramework === 'material') break;
           const next = applyAutoLayoutToContainerInTree(nodes, selectedId);
           if (next !== nodes) {
             commitNodes(next);
@@ -2102,7 +2053,7 @@ export default function App() {
           break;
         }
         case 'cmd:fix-all-lint': {
-          handleFixAllDesignLint();
+          if (uiFramework === 'tailwind' || uiFramework === 'shadcn') handleFixAllDesignLint();
           const a11yReport = runAccessibilityAudit(nodes, themeVars);
           if (a11yReport.issues.length > 0) {
             let next = nodes;
@@ -2159,6 +2110,7 @@ export default function App() {
       selectedId,
       commitNodes,
       handleFixAllDesignLint,
+      uiFramework,
       themeVars,
       handleToggleThemeMode,
       handleExportFormat,
@@ -2169,7 +2121,23 @@ export default function App() {
 
   return (
     <DndProvider backend={HTML5Backend}>
-      {codeWorkspaceLoaded && <Suspense fallback={null}><CodeWorkspace nodes={nodes} selectedId={selectedId} open={codeWorkspaceOpen} onClose={() => setCodeWorkspaceOpen(false)} onApply={(id, draft) => commitNodes(current => applyCode(current, id, draft))} onAddBlock={() => handleAddNode('CodeBlock')} /></Suspense>}
+      {codeWorkspaceLoaded && (
+        <Suspense fallback={<div role="status" className="fixed inset-0 z-[100] grid place-items-center bg-white/90">Loading editor…</div>}>
+          <CodeWorkspace
+            nodes={nodes}
+            selectedId={selectedId}
+            open={codeWorkspaceOpen}
+            pageScriptsOnly={pageScriptsOnly}
+            onOpenPageSource={openSource}
+            onClose={() => setCodeWorkspaceOpen(false)}
+            onApply={(id, draft) => commitNodes(current =>
+              isNodeLockedInTree(current, id) ? current : applyCode(current, id, draft)
+            )}
+            onAddBlock={() => { setPageScriptsOnly(false); handleAddNode('CodeBlock'); }}
+            renderPreview={renderDocument}
+          />
+        </Suspense>
+      )}
       {themeCssRules && <style id="editor-theme-vars">{themeCssRules}</style>}
       {canvasFrameworkScopedCss && (
         <style id="editor-canvas-framework-css">
@@ -2182,6 +2150,7 @@ export default function App() {
       {elementCustomStyleCss && (
         <style id="editor-element-custom-css">{elementCustomStyleCss}</style>
       )}
+      {pageCss && <style id="editor-page-css">{pageCss}</style>}
       {arbitraryGridCssRules && (
         <style id="editor-arbitrary-grid-vars">{arbitraryGridCssRules}</style>
       )}
@@ -2189,13 +2158,15 @@ export default function App() {
         <style id="editor-arbitrary-size-vars">{arbitrarySizeCssRules}</style>
       )}
       <style id="editor-responsive-canvas" data-responsive-canvas>{responsiveCanvasCss}</style>
-      <div className="flex h-screen w-full bg-slate-100 font-sans text-slate-900 overflow-hidden">
+      <div className="flex h-dvh w-full bg-slate-100 font-sans text-slate-900 overflow-hidden">
         {compactWorkspace && (!leftSidebarCollapsed || !rightSidebarCollapsed) && (
           <button type="button" aria-label="Close workspace panel" className="fixed inset-0 z-30 bg-slate-950/40" onClick={dismissDrawer} />
         )}
         {!leftSidebarCollapsed && (
           <div className={compactWorkspace ? 'fixed inset-y-0 left-0 z-40 flex w-80 max-w-[calc(100vw-48px)] shadow-2xl [&>aside]:w-full' : 'contents'}>
           <LeftSidebar
+            uiFramework={uiFramework}
+            bootstrapVersion={bootstrapVersion}
             leftTab={leftTab}
             onChangeTab={setLeftTab}
             onAddNode={handleAddNode}
@@ -2237,7 +2208,15 @@ export default function App() {
             selectedIds={selectedIds}
             highlightedNodeId={highlightedNodeId}
             matchingSearchIds={matchingSearchIds}
+            onMoveNode={handleMoveNode}
             onSelectNode={handleSelectNode}
+            onChooseLayer={(id, additive) => {
+              handleSelectNode(id, additive);
+              if (!additive && !multiSelectMode) {
+                if (compactWorkspace) dismissDrawer();
+                revealLayer(id);
+              }
+            }}
             onToggleNodeVisibility={handleToggleNodeVisibility}
             onToggleNodeLock={handleToggleNodeLock}
             onGroupNodesIntoContainer={handleGroupNodesIntoContainer}
@@ -2293,7 +2272,9 @@ export default function App() {
             }}
             showCode={showCode}
             onToggleShowCode={() => setShowCode((s) => !s)}
-            onOpenCodeWorkspace={() => { setCodeWorkspaceLoaded(true); setCodeWorkspaceOpen(true); }}
+            sourceVisible={sourceVisible}
+            onToggleSource={sourceVisible ? source.panel.onClose : openSource}
+            onOpenCodeWorkspace={() => { source.flush(); openCodeWorkspace(); }}
             nodes={nodes}
             layerSearchQuery={layerSearchQuery}
             onChangeLayerSearchQuery={setLayerSearchQuery}
@@ -2351,20 +2332,7 @@ export default function App() {
                       : 'text-slate-600'
                   }`}
                 >
-                  Plain HTML + BS {bootstrapVersion}
-                </button>
-                <button
-                  type="button"
-                  data-testid="preview-runtime-mui"
-                  aria-pressed={previewRuntimeMode === 'mui-react-preview'}
-                  onClick={() => setPreviewRuntimeMode('mui-react-preview')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
-                    previewRuntimeMode === 'mui-react-preview'
-                      ? 'bg-white text-sky-700 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  MUI v9 React
+                  HTML
                 </button>
               </div>
             </div>
@@ -2378,6 +2346,7 @@ export default function App() {
             />
           )}
 
+          <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
           <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
             {showRulers && !showCode && !responsivePreview && (
               <CanvasRulers
@@ -2408,6 +2377,7 @@ export default function App() {
             >
               {showCode ? (
                 <CodeExportView
+                  onEditPage={openSource}
                   reactCode={generatedCode}
                   htmlCode={generatedHtml}
                   svgCode={generatedSvg}
@@ -2451,20 +2421,12 @@ export default function App() {
                   className="mx-auto h-full bg-white shadow-lg rounded-2xl ring-1 ring-slate-200 overflow-hidden"
                 >
                   <iframe
-                    title={`Plain HTML Preview (Bootstrap ${bootstrapVersion})`}
-                    data-testid="bootstrap-page-preview-iframe"
+                    title={`HTML preview · ${uiFramework}`}
+                    data-testid="page-preview-iframe"
                     srcDoc={plainHtmlPreviewDoc}
                     className="w-full h-full min-h-[540px] border-0 bg-white"
-                    sandbox="allow-scripts"
+                    sandbox={hasCode(nodes) ? '' : 'allow-scripts'}
                   />
-                </div>
-              ) : previewMode && previewRuntimeMode === 'mui-react-preview' ? (
-                <div
-                  data-canvas-artboard="true"
-                  style={{ width: canvasWidth, minWidth: canvasWidth, zoom }}
-                  className="mx-auto"
-                >
-                  <MuiReactPagePreview nodes={nodes} themeVars={themeVars} />
                 </div>
               ) : (
                 <div
@@ -2472,6 +2434,7 @@ export default function App() {
                   data-testid="canvas-viewport"
                   data-canvas-artboard="true"
                   style={{ width: canvasWidth, minWidth: canvasWidth, zoom, containerType: 'inline-size', containerName: 'studio-canvas' }}
+                  data-framework={uiFramework}
                   data-viewport={viewport}
                   data-zoom={Math.round(zoom * 100)}
                   className="relative mx-auto min-h-full flex flex-col bg-white shadow-lg rounded-xl ring-1 ring-slate-200 overflow-hidden"
@@ -2499,6 +2462,7 @@ export default function App() {
                     onSmartGuidesChange={setActiveSmartGuides}
                     onResizeNode={handleResizeNode}
                     onCommitInlineEdit={handleCommitInlineEdit}
+                    onEditCode={openCodeWorkspace}
                   />
                   {!previewMode && (
                     <SmartGuidesOverlay state={activeSmartGuides} />
@@ -2508,8 +2472,26 @@ export default function App() {
             </div>
           </div>
 
+          {sourceVisible && (
+            <PageSourcePanel
+              {...source.panel}
+              onScripts={() => {
+                source.flush();
+                openCodeWorkspace();
+                setPageScriptsOnly(true);
+              }}
+              onExport={() => {
+                source.flush();
+                setShowCode(true);
+              }}
+            />
+          )}
+          </div>
           {!showCode && !responsivePreview && !previewMode && (
             <CanvasStatusBar
+              canvasRef={canvasViewportRef}
+              onSelectOverflow={handleSelectLayerSearchResult}
+              onActualSize={() => setZoom(1)}
               width={canvasWidth}
               onChangeWidth={(width) => {
                 setCustomCanvasWidth(width);
@@ -2523,6 +2505,16 @@ export default function App() {
               onDuplicate={handleDuplicateSelectedNode}
               onDelete={selectedIds.length > 1 ? handleBulkDeleteNodes : handleDeleteSelectedNode}
               onGroup={() => handleGroupNodesIntoContainer(selectedIds)}
+            />
+          )}
+
+          {compactWorkspace && !showCode && !responsivePreview && !previewMode && !codeWorkspaceOpen && (
+            <CompactCanvasTools
+              nodes={nodes}
+              selectedId={selectedIds.length === 1 && !isNodeLockedInTree(nodes, selectedId) ? selectedId : 'root'}
+              onMove={handleMoveNode}
+              onBrowse={(tab) => { setLeftTab(tab); setLeftSidebarCollapsed(false); }}
+              onInspect={() => setRightSidebarCollapsed(false)}
             />
           )}
 
@@ -2611,17 +2603,12 @@ export default function App() {
             onChangeTailwindVersion={setTailwindVersion}
             bootstrapVersion={bootstrapVersion}
             onChangeBootstrapVersion={setBootstrapVersion}
-            enableMd2={enableMd2}
-            onToggleEnableMd2={setEnableMd2}
-            enableMd3={enableMd3}
-            onToggleEnableMd3={setEnableMd3}
             sharedThemeCss={sharedThemeCss}
             onChangeSharedThemeCss={setSharedThemeCss}
             onUpdateNodeCustomCss={handleUpdateNodeCustomCss}
             onUpdateNodeMaterialMeta={handleUpdateNodeMaterialMeta}
             onSetNodeHtmlAttr={handleSetNodeHtmlAttr}
             onRemoveNodeHtmlAttr={handleRemoveNodeHtmlAttr}
-            onInsertBlueprint={handleInsertExternalBlueprint}
             targetFramework={targetFramework}
             globalAnimationsEnabled={globalAnimationsEnabled}
             onToggleGlobalAnimations={() =>
@@ -2631,9 +2618,6 @@ export default function App() {
             onCopyStyle={handleCopySelectedStyle}
             onPasteStyle={handlePasteStyleToSelected}
             uiFramework={uiFramework}
-            onChangeUiFramework={handleChangeUiFramework}
-            onConvertCanvasToFramework={handleConvertCanvasToFramework}
-            onConvertSelectedNodeToFramework={handleConvertSelectedNodeToFramework}
           />
           </div>
         )}

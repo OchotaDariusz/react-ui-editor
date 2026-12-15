@@ -4,6 +4,15 @@ import {
   generateNodeJSXSnippet,
 } from './editorLogic';
 import { generateNodeHtmlSnippet } from './exportFormats';
+import { generateShadcnReactJsxExport } from './shadcn';
+import { generateMuiReactJsxExport } from './materialSupport';
+
+export function selectedJsx(nodes: NodesMap, id: string, pretty = true) {
+  const style = nodes.root.projectStyle;
+  if (style?.uiFramework === 'shadcn') return generateShadcnReactJsxExport(nodes, style.themeVars, pretty, undefined, '', id);
+  if (style?.uiFramework === 'material') return generateMuiReactJsxExport(nodes, style.themeVars, pretty, '', id);
+  return pretty ? generateNodeJSXSnippet(nodes, id) : generateNodeJSXMinifiedSnippet(nodes, id);
+}
 
 export type NodeExportPreviewFormat = 'jsx' | 'html';
 
@@ -103,9 +112,7 @@ export const generateSelectedNodeExportPreview = (
 
   const snippets = validIds.map((id) => {
     if (options.format === 'jsx') {
-      return options.minified
-        ? generateNodeJSXMinifiedSnippet(nodes, id)
-        : generateNodeJSXSnippet(nodes, id);
+      return selectedJsx(nodes, id, !options.minified);
     }
     const prettyHtml = generateNodeHtmlSnippet(nodes, id, {
       semanticHtml5: options.semanticHtml5,

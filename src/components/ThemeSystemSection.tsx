@@ -5,17 +5,14 @@ import {
   Loader2,
   Palette,
   Plus,
-  RotateCcw,
   Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { THEME_PRESETS } from '../constants/editorDefaults';
 import type {
-  BootstrapVersion,
   EditorNode,
   NodesMap,
-  TailwindVersion,
   ThemeVarCategory,
   ThemeVariable,
   UiGraphicFramework,
@@ -34,32 +31,14 @@ import {
   mergeGeneratedPaletteIntoThemeVars,
   type GeneratedThemePalette,
 } from '../utils/themePalette';
-import {
-  UI_FRAMEWORK_PROFILES,
-  detectNodeGraphicFramework,
-  formatActiveFrameworkBadge,
-  summarizeCanvasFrameworks,
-} from '../utils/uiFrameworkEngine';
 
 interface ThemeSystemSectionProps {
   nodes: NodesMap;
-  selectedNode: EditorNode | undefined;
   activeIds: string[];
   isMultiSelect: boolean;
   classTokens: string[];
   themeVars: ThemeVariable[];
   uiFramework: UiGraphicFramework;
-  tailwindVersion: TailwindVersion;
-  bootstrapVersion: BootstrapVersion;
-  enableMd2: boolean;
-  enableMd3: boolean;
-  onChangeTailwindVersion: (version: TailwindVersion) => void;
-  onChangeBootstrapVersion: (version: BootstrapVersion) => void;
-  onToggleEnableMd2: (enabled: boolean) => void;
-  onToggleEnableMd3: (enabled: boolean) => void;
-  onChangeUiFramework?: (framework: UiGraphicFramework) => void;
-  onConvertCanvasToFramework?: (framework: UiGraphicFramework) => void;
-  onConvertSelectedNodeToFramework?: (framework: UiGraphicFramework) => void;
   onAddThemeVar: (name: string, value: string, category: ThemeVarCategory) => void;
   onUpdateThemeVar: (id: string, value: string) => void;
   onDeleteThemeVar: (id: string) => void;
@@ -77,23 +56,11 @@ const AI_PALETTE_PRESET_PROMPTS = [
 
 export function ThemeSystemSection({
   nodes,
-  selectedNode,
   activeIds,
   isMultiSelect,
   classTokens,
   themeVars,
   uiFramework,
-  tailwindVersion,
-  bootstrapVersion,
-  enableMd2,
-  enableMd3,
-  onChangeTailwindVersion,
-  onChangeBootstrapVersion,
-  onToggleEnableMd2,
-  onToggleEnableMd3,
-  onChangeUiFramework,
-  onConvertCanvasToFramework,
-  onConvertSelectedNodeToFramework,
   onAddThemeVar,
   onUpdateThemeVar,
   onDeleteThemeVar,
@@ -220,44 +187,6 @@ export function ThemeSystemSection({
     themeVars,
     THEME_PRESETS
   );
-  const canvasSummary = summarizeCanvasFrameworks(nodes, uiFramework);
-  const activeBadge = formatActiveFrameworkBadge(uiFramework, {
-    tailwindVersion,
-    bootstrapVersion,
-    enableMd3,
-  });
-  const selectedNodeFramework =
-    selectedNode && selectedNode.id !== 'root'
-      ? detectNodeGraphicFramework(selectedNode)
-      : null;
-
-  const frameworkButtons = [
-    {
-      id: 'tailwind' as const,
-      title: 'Tailwind CSS',
-      sub: `Utility (${tailwindVersion})`,
-      activeCls:
-        'bg-blue-50/90 border-blue-500 text-blue-950 ring-1 ring-blue-500/30',
-      badgeCls: 'bg-blue-600 text-white',
-    },
-    {
-      id: 'bootstrap' as const,
-      title: 'Bootstrap',
-      sub: `Komponenty (${bootstrapVersion})`,
-      activeCls:
-        'bg-violet-50/90 border-violet-500 text-violet-950 ring-1 ring-violet-500/30',
-      badgeCls: 'bg-violet-600 text-white',
-    },
-    {
-      id: 'material' as const,
-      title: 'Material UI',
-      sub: 'MUI v9 & MD3',
-      activeCls:
-        'bg-sky-50/90 border-sky-500 text-sky-950 ring-1 ring-sky-500/30',
-      badgeCls: 'bg-sky-600 text-white',
-    },
-  ];
-
   const isTokenAppliedAcrossSelection = (token: string) =>
     isMultiSelect
       ? activeIds.every((id) =>
@@ -327,231 +256,6 @@ export function ThemeSystemSection({
           <span>{themeStatusMessage}</span>
         </div>
       )}
-
-      <div
-        data-testid="inspector-ui-framework-card"
-        className="p-2.5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-2.5"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-slate-900">
-              System Graficzny UI
-            </div>
-            <div className="text-[10px] text-slate-500 truncate">
-              Tailwind CSS · Bootstrap · Material UI
-            </div>
-          </div>
-          <span
-            data-testid="inspector-active-ui-framework-badge"
-            className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 border ${
-              uiFramework === 'bootstrap'
-                ? 'bg-violet-50 border-violet-200 text-violet-700'
-                : uiFramework === 'material'
-                  ? 'bg-sky-50 border-sky-200 text-sky-700'
-                  : 'bg-blue-50 border-blue-200 text-blue-700'
-            }`}
-          >
-            {activeBadge}
-          </span>
-        </div>
-
-        <div
-          role="group"
-          aria-label="Wybór głównego frameworka graficznego"
-          className="grid grid-cols-3 gap-1.5"
-        >
-          {frameworkButtons.map((fw) => {
-            const active = uiFramework === fw.id;
-            const profile = UI_FRAMEWORK_PROFILES[fw.id];
-            return (
-              <button
-                key={fw.id}
-                type="button"
-                data-testid={`inspector-ui-framework-${fw.id}`}
-                aria-pressed={active}
-                onClick={() => {
-                  onChangeUiFramework?.(fw.id);
-                  showTemporaryThemeStatus(
-                    `Aktywowano system graficzny: ${profile.label}`
-                  );
-                }}
-                className={`p-2 rounded-lg border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                  active
-                    ? fw.activeCls
-                    : 'bg-slate-50/70 border-slate-200 hover:border-slate-300 text-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                      active ? fw.badgeCls : 'bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {profile.badge}
-                  </span>
-                  <span className="text-[9.5px] font-mono font-semibold text-slate-500">
-                    {canvasSummary.counts[fw.id]}w
-                  </span>
-                </div>
-                <div className="text-[11px] font-bold leading-tight truncate">
-                  {fw.title}
-                </div>
-                <div className="text-[9.5px] text-slate-500 truncate mt-0.5">
-                  {fw.sub}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="p-2 rounded-lg bg-slate-50 border border-slate-200/80 space-y-1.5">
-          {uiFramework === 'tailwind' && (
-            <div className="flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="font-semibold text-slate-700">
-                Silnik Tailwind CSS:
-              </span>
-              <div className="flex items-center gap-1">
-                {(['v3', 'v4'] as const).map((ver) => (
-                  <button
-                    key={ver}
-                    type="button"
-                    data-testid={`inspector-tw-version-${ver}`}
-                    aria-pressed={tailwindVersion === ver}
-                    onClick={() => onChangeTailwindVersion(ver)}
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
-                      tailwindVersion === ver
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Tailwind {ver}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {uiFramework === 'bootstrap' && (
-            <div className="flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="font-semibold text-slate-700">
-                Wersja Bootstrap:
-              </span>
-              <div className="flex items-center gap-1">
-                {(['5.2.3', '4.6.2'] as const).map((ver) => (
-                  <button
-                    key={ver}
-                    type="button"
-                    data-testid={`inspector-bs-version-${ver}`}
-                    aria-pressed={bootstrapVersion === ver}
-                    onClick={() => onChangeBootstrapVersion(ver)}
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
-                      bootstrapVersion === ver
-                        ? 'bg-violet-600 text-white'
-                        : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {ver === '5.2.3' ? 'v5 (5.2.3)' : 'v4 (4.6.2)'}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {uiFramework === 'material' && (
-            <div className="flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="font-semibold text-slate-700">
-                Biblioteki Material:
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="px-1.5 py-0.5 rounded bg-sky-600 text-white text-[9.5px] font-bold">
-                  MUI v9
-                </span>
-                <label className="inline-flex items-center gap-1 cursor-pointer text-slate-700 text-[10px] font-medium">
-                  <input
-                    type="checkbox"
-                    checked={enableMd3}
-                    onChange={(e) => onToggleEnableMd3(e.target.checked)}
-                    className="rounded border-slate-300 text-sky-600"
-                  />
-                  <span>MD3</span>
-                </label>
-                <label className="inline-flex items-center gap-1 cursor-pointer text-slate-700 text-[10px] font-medium">
-                  <input
-                    type="checkbox"
-                    checked={enableMd2}
-                    onChange={(e) => onToggleEnableMd2(e.target.checked)}
-                    className="rounded border-slate-300 text-sky-600"
-                  />
-                  <span>MD2</span>
-                </label>
-              </div>
-            </div>
-          )}
-
-          <p className="text-[10px] text-slate-500 leading-snug">
-            {UI_FRAMEWORK_PROFILES[uiFramework].description}
-          </p>
-        </div>
-
-        <div className="space-y-1.5 pt-0.5">
-          <div
-            data-testid="canvas-framework-audit-status"
-            className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-semibold flex items-center justify-between gap-2 ${
-              canvasSummary.isAlignedWithActive
-                ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800'
-                : 'bg-amber-50/90 border-amber-200 text-amber-900'
-            }`}
-          >
-            <span className="truncate">{canvasSummary.statusLabel}</span>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <button
-              type="button"
-              data-testid="convert-canvas-framework-btn"
-              onClick={() => {
-                onConvertCanvasToFramework?.(uiFramework);
-                showTemporaryThemeStatus(
-                  `Przekształcono płótno i tokeny na ${UI_FRAMEWORK_PROFILES[uiFramework].label}`
-                );
-              }}
-              className={`w-full py-1.5 px-2.5 rounded-lg text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-2xs ${
-                uiFramework === 'bootstrap'
-                  ? 'bg-violet-600 hover:bg-violet-700 text-white'
-                  : uiFramework === 'material'
-                    ? 'bg-sky-600 hover:bg-sky-700 text-white'
-                    : 'bg-blue-600 hover:bg-blue-700 text-white'
-              }`}
-            >
-              <RotateCcw className="w-3 h-3 shrink-0" />
-              <span>
-                Przekształć całe płótno na{' '}
-                {UI_FRAMEWORK_PROFILES[uiFramework].label}
-              </span>
-            </button>
-
-            {!isMultiSelect &&
-              selectedNode &&
-              selectedNode.id !== 'root' &&
-              selectedNodeFramework !== uiFramework && (
-                <button
-                  type="button"
-                  data-testid="convert-selected-node-framework-btn"
-                  onClick={() => {
-                    onConvertSelectedNodeToFramework?.(uiFramework);
-                    showTemporaryThemeStatus(
-                      `Przekształcono „${selectedNode.name}” na ${UI_FRAMEWORK_PROFILES[uiFramework].label}`
-                    );
-                  }}
-                  className="w-full py-1 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-[10.5px] font-semibold transition-colors"
-                >
-                  Przekształć tylko zaznaczony ({selectedNode.name}) na{' '}
-                  {UI_FRAMEWORK_PROFILES[uiFramework].shortLabel}
-                </button>
-              )}
-          </div>
-        </div>
-      </div>
 
       <div
         data-testid="ai-theme-palette-card"
@@ -983,7 +687,7 @@ export function ThemeSystemSection({
                   onChange={(e) => onUpdateThemeVar(item.id, e.target.value)}
                   className="flex-1 min-w-0 px-2 py-1 bg-slate-50 border border-slate-200 rounded text-[11px] font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
-                {isColor ? (
+                  {(uiFramework === 'tailwind' || uiFramework === 'shadcn') && (isColor ? (
                   <>
                     <button
                       type="button"
@@ -1050,7 +754,7 @@ export function ThemeSystemSection({
                   >
                     Size
                   </button>
-                )}
+                ))}
               </div>
             </div>
           );

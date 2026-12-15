@@ -18,7 +18,8 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import RemoveIcon from '@mui/icons-material/Remove';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
-import type { EditorNode, NodesMap, ThemeVariable } from '../types/editor';
+import type { EditorNode, ThemeVariable } from '../types/editor';
+import { buildSxFromSlotOverrides } from '../utils/materialSupport';
 
 interface MaterialMuiNodeViewProps {
   node: EditorNode;
@@ -39,34 +40,6 @@ export function buildMuiThemeFromEditorVars(themeVars: ThemeVariable[] = []) {
       secondary: { main: isHex(secondary) ? secondary : '#9c27b0' },
     },
   });
-}
-
-function buildSxFromSlotOverrides(
-  slotOverrides?: Record<string, string>
-): Record<string, Record<string, string>> | undefined {
-  if (!slotOverrides || Object.keys(slotOverrides).length === 0) {
-    return undefined;
-  }
-  const sx: Record<string, Record<string, string>> = {};
-  for (const [selector, ruleValue] of Object.entries(slotOverrides)) {
-    const cleanSel = selector.startsWith('&') ? selector : `& ${selector}`;
-    const decls: Record<string, string> = {};
-    for (const part of ruleValue.split(';')) {
-      const idx = part.indexOf(':');
-      if (idx > 0) {
-        const prop = part
-          .slice(0, idx)
-          .trim()
-          .replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
-        const val = part.slice(idx + 1).trim();
-        if (prop && val) decls[prop] = val;
-      }
-    }
-    if (Object.keys(decls).length > 0) {
-      sx[cleanSel] = decls;
-    }
-  }
-  return Object.keys(sx).length > 0 ? sx : undefined;
 }
 
 export function MaterialMuiNodeView({
@@ -301,7 +274,7 @@ export function MaterialMuiNodeView({
         typeof muiProps.elevation === 'number' ? muiProps.elevation : 2;
       return (
         <Card variant={variant} elevation={variant === 'elevation' ? elevation : 0} sx={sxOverrides}>
-          <CardContent className="flex flex-col gap-3">{children}</CardContent>
+          <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>{children}</CardContent>
         </Card>
       );
     }
@@ -310,106 +283,4 @@ export function MaterialMuiNodeView({
   };
 
   return <ThemeProvider theme={muiTheme}>{renderInner()}</ThemeProvider>;
-}
-
-interface MuiReactPagePreviewProps {
-  nodes: NodesMap;
-  themeVars: ThemeVariable[];
-}
-
-export function MuiReactPagePreview({ nodes, themeVars }: MuiReactPagePreviewProps) {
-  const muiTheme = useMemo(
-    () => buildMuiThemeFromEditorVars(themeVars),
-    [themeVars]
-  );
-
-  const renderTree = (id: string): React.ReactNode => {
-    const node = nodes[id];
-    if (!node || (id !== 'root' && node.hidden)) return null;
-
-    const childElements = (node.children || []).map((cid) => renderTree(cid));
-
-    if (node.sourceLibrary === 'mui-v9' && node.materialMeta?.componentTag) {
-      return (
-        <div key={id} data-node-id={id}>
-          <MaterialMuiNodeView node={node} themeVars={themeVars}>
-            {childElements}
-          </MaterialMuiNodeView>
-        </div>
-      );
-    }
-
-    if (node.children && node.children.length > 0) {
-      return (
-        <div key={id} data-node-id={id} className={node.props?.className || ''}>
-          {childElements}
-        </div>
-      );
-    }
-
-    if (node.type === 'Heading') {
-      return (
-        <h2 key={id} data-node-id={id} className={node.props?.className || ''}>
-          {node.content}
-        </h2>
-      );
-    }
-    if (node.type === 'Button') {
-      return (
-        <button
-          key={id}
-          type="button"
-          data-node-id={id}
-          className={node.props?.className || ''}
-        >
-          {node.content}
-        </button>
-      );
-    }
-    if (node.type === 'Badge') {
-      return (
-        <span key={id} data-node-id={id} className={node.props?.className || ''}>
-          {node.content}
-        </span>
-      );
-    }
-    if (node.type === 'Input') {
-      return (
-        <input
-          key={id}
-          type="text"
-          data-node-id={id}
-          placeholder={node.props?.placeholder || ''}
-          className={node.props?.className || ''}
-        />
-      );
-    }
-    if (node.type === 'Image' && node.props?.src) {
-      return (
-        <img
-          key={id}
-          data-node-id={id}
-          src={node.props.src}
-          alt={node.name || 'image'}
-          className={node.props?.className || ''}
-        />
-      );
-    }
-    return (
-      <p key={id} data-node-id={id} className={node.props?.className || ''}>
-        {node.content}
-      </p>
-    );
-  };
-
-  return (
-    <ThemeProvider theme={muiTheme}>
-      <div
-        data-testid="mui-react-preview-container"
-        className="w-full p-4 bg-white rounded-xl border border-slate-200"
-      >
-        {renderTree('root')}
-      </div>
-    </ThemeProvider>
-  );
 }

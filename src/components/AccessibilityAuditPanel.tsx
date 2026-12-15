@@ -8,6 +8,7 @@ import {
 } from '../utils/studioEnhancements';
 
 interface AccessibilityAuditPanelProps {
+  allowUtilityFixes: boolean;
   nodes: NodesMap;
   themeVars: ThemeVariable[];
   selectedId: string;
@@ -16,6 +17,7 @@ interface AccessibilityAuditPanelProps {
 }
 
 export function AccessibilityAuditPanel({
+  allowUtilityFixes,
   nodes,
   themeVars,
   selectedId,
@@ -27,6 +29,9 @@ export function AccessibilityAuditPanel({
     [nodes, themeVars]
   );
 
+  const canFix = (issue: AccessibilityAuditIssue) =>
+    Boolean((allowUtilityFixes && issue.suggestedClassFix) || issue.suggestedAttrFix);
+
   const handleFixSingle = (issue: AccessibilityAuditIssue) => {
     const updated = applyAccessibilityIssueFix(nodes, issue);
     onReplaceNodes(updated);
@@ -35,7 +40,7 @@ export function AccessibilityAuditPanel({
   const handleFixAll = () => {
     let curr = nodes;
     for (const issue of report.issues) {
-      curr = applyAccessibilityIssueFix(curr, issue);
+      if (canFix(issue)) curr = applyAccessibilityIssueFix(curr, issue);
     }
     onReplaceNodes(curr);
   };
@@ -74,6 +79,7 @@ export function AccessibilityAuditPanel({
             <button
               type="button"
               data-testid="fix-all-a11y-btn"
+              disabled={!report.issues.some(canFix)}
               onClick={handleFixAll}
               className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
@@ -128,7 +134,7 @@ export function AccessibilityAuditPanel({
                     {issue.description}
                   </p>
 
-                  {(issue.suggestedClassFix || issue.suggestedAttrFix) && (
+                  {canFix(issue) && (
                     <button
                       type="button"
                       data-testid={`fix-a11y-issue-${issue.nodeId}`}

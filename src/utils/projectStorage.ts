@@ -308,6 +308,7 @@ export function parseImportedProjectJson(
         candidate.targetFramework === 'html5' ? 'html5' : 'react',
       uiFramework:
         candidate.uiFramework === 'bootstrap' ||
+        candidate.uiFramework === 'shadcn' ||
         candidate.uiFramework === 'material'
           ? candidate.uiFramework
           : 'tailwind',

@@ -5,7 +5,6 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  Eye,
   FileCode2,
   Info,
   Layers,
@@ -19,16 +18,13 @@ import type {
   BootstrapVersion,
   EditorNode,
   MaterialNodeMeta,
-  NodeBlueprint,
   NodesMap,
-  SeoMetadata,
   TailwindVersion,
   ThemeVariable,
   UiGraphicFramework,
 } from '../types/editor';
 import {
   UI_FRAMEWORK_PROFILES,
-  summarizeCanvasFrameworks,
 } from '../utils/uiFrameworkEngine';
 import {
   copyTextToClipboard,
@@ -45,22 +41,13 @@ import {
   type CssTokenSpan,
 } from '../utils/cssEditor';
 import {
-  buildBootstrapPlainHtmlDocument,
-  getBootstrapAssets,
   getBootstrapClassesForVersion,
-  getBootstrapComponentsForVersion,
   type BootstrapClassCategory,
-  type BootstrapComponentCategory,
 } from '../utils/bootstrapSupport';
 import {
-  buildConditionalPlainHtmlDocument,
-  filterMaterialComponents,
   filterMaterialStyleEntries,
-  generateMuiReactJsxExport,
-  type MaterialLibrarySource,
   type MaterialStyleEntry,
 } from '../utils/materialSupport';
-import { MaterialMuiNodeView } from './MaterialNodeRenderer';
 
 interface CustomStylesPanelProps {
   selectedId: string;
@@ -68,15 +55,10 @@ interface CustomStylesPanelProps {
   isMultiSelect: boolean;
   nodes: NodesMap;
   themeVars: ThemeVariable[];
-  seoMetadata?: SeoMetadata;
   tailwindVersion: TailwindVersion;
   onChangeTailwindVersion: (version: TailwindVersion) => void;
   bootstrapVersion: BootstrapVersion;
   onChangeBootstrapVersion: (version: BootstrapVersion) => void;
-  enableMd2: boolean;
-  onToggleEnableMd2: (enabled: boolean) => void;
-  enableMd3: boolean;
-  onToggleEnableMd3: (enabled: boolean) => void;
   sharedThemeCss: string;
   onChangeSharedThemeCss: (nextCss: string) => void;
   onUpdateNodeClass: (nextClassName: string) => void;
@@ -86,13 +68,10 @@ interface CustomStylesPanelProps {
     updater: (curr: MaterialNodeMeta) => MaterialNodeMeta
   ) => void;
   onUpdateThemeVar: (id: string, value: string) => void;
-  onInsertBlueprint: (blueprint: NodeBlueprint, label: string) => void;
   uiFramework?: UiGraphicFramework;
-  onChangeUiFramework?: (framework: UiGraphicFramework) => void;
-  onConvertCanvasToFramework?: (framework: UiGraphicFramework) => void;
 }
 
-type CustomStylesSubTab = 'editor' | 'explorer' | 'bootstrap' | 'material';
+type CustomStylesSubTab = 'editor' | 'explorer';
 
 function getTokenSpanClass(kind: CssTokenSpan['kind']): string {
   switch (kind) {
@@ -121,25 +100,17 @@ export function CustomStylesPanel({
   isMultiSelect,
   nodes,
   themeVars,
-  seoMetadata,
   tailwindVersion,
   onChangeTailwindVersion,
   bootstrapVersion,
   onChangeBootstrapVersion,
-  enableMd2,
-  onToggleEnableMd2,
-  enableMd3,
-  onToggleEnableMd3,
   sharedThemeCss,
   onChangeSharedThemeCss,
   onUpdateNodeClass,
   onUpdateNodeCustomCss,
   onUpdateNodeMaterialMeta,
   onUpdateThemeVar,
-  onInsertBlueprint,
   uiFramework = 'tailwind',
-  onChangeUiFramework,
-  onConvertCanvasToFramework,
 }: CustomStylesPanelProps) {
   const [subTab, setSubTab] = useState<CustomStylesSubTab>('editor');
   const [classDraft, setClassDraft] = useState(
@@ -158,17 +129,6 @@ export function CustomStylesPanel({
   >('All');
 
   // Bootstrap component picker state
-  const [bsCompCategory, setBsCompCategory] = useState<
-    BootstrapComponentCategory | 'All'
-  >('All');
-  const [previewBsId, setPreviewBsId] = useState<string | null>(null);
-
-  // Material component picker state
-  const [materialSourceFilter, setMaterialSourceFilter] = useState<
-    'all' | MaterialLibrarySource
-  >('all');
-  const [materialSearch, setMaterialSearch] = useState('');
-  const [previewMatId, setPreviewMatId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const highlightPreRef = useRef<HTMLPreElement | null>(null);
@@ -181,11 +141,11 @@ export function CustomStylesPanel({
   const discovered = useMemo(
     () =>
       discoverPageStylesheets(
-        typeof document !== 'undefined' ? document : null,
+        null,
         sharedThemeCss,
         themeVars
       ),
-    [sharedThemeCss, themeVars, nodes]
+    [sharedThemeCss, themeVars]
   );
 
   const elementClassName = selectedNode?.props.className || '';
@@ -193,7 +153,7 @@ export function CustomStylesPanel({
     () => elementClassName.split(/\s+/).filter(Boolean),
     [elementClassName]
   );
-  const rawCssValue = selectedNode?.customStyleCss || '';
+  const rawCssValue = selectedNode?.customStyleCss ?? selectedNode?.htmlAttrs?.style ?? '';
 
   const cssTokens = useMemo(
     () => tokenizeCssForHighlight(rawCssValue),
@@ -204,103 +164,28 @@ export function CustomStylesPanel({
     [sharedThemeCss]
   );
 
+  const utilityVersion = uiFramework === 'shadcn' ? 'v4' : uiFramework === 'tailwind' ? tailwindVersion : null;
   const validation = useMemo(
     () =>
       validateRawCssAgainstTailwind(
         rawCssValue,
         elementClassName,
-        tailwindVersion
+        utilityVersion
       ),
-    [rawCssValue, elementClassName, tailwindVersion]
+    [rawCssValue, elementClassName, utilityVersion]
   );
 
-  // Combine Tailwind + Bootstrap + UI classes + Material props/slots/selectors/md2/md3
-  const classSuggestions = useMemo(() => {
-    const baseSuggestions = getClassAutocompleteSuggestions(
-      classDraft,
-      tailwindVersion,
-      discovered,
-      8,
-      bootstrapVersion
-    );
+  const classSuggestions = useMemo(() => getClassAutocompleteSuggestions(
+    classDraft, utilityVersion, discovered, 10, uiFramework === 'bootstrap' ? bootstrapVersion : undefined
+  ), [classDraft, utilityVersion, discovered, uiFramework, bootstrapVersion]);
 
-    const words = classDraft.split(/\s+/);
-    const activeToken = (words[words.length - 1] || '').trim().toLowerCase();
-    const selectedMuiTag =
-      selectedNode?.sourceLibrary === 'mui-v9'
-        ? selectedNode.materialMeta?.componentTag
-        : undefined;
-
-    const materialMatches = filterMaterialStyleEntries({
-      enableMd2,
-      enableMd3,
-      searchQuery: activeToken,
-      selectedComponentTag: !activeToken ? selectedMuiTag : undefined,
-    })
-      .slice(0, 6)
-      .map((entry) => ({
-        label: entry.name,
-        insertText: entry.insertText,
-        detail: `${entry.sourceLabel} · ${entry.description}`,
-        badge: entry.sourceLabel,
-        kind: 'class' as const,
-      }));
-
-    // Prioritize selected component's library suggestions cleanly
-    if (selectedNode?.sourceLibrary === 'mui-v9' || selectedNode?.sourceLibrary === 'md2' || selectedNode?.sourceLibrary === 'md3') {
-      return [...materialMatches, ...baseSuggestions].slice(0, 12);
-    }
-    return [...baseSuggestions, ...materialMatches].slice(0, 12);
-  }, [
-    classDraft,
-    tailwindVersion,
-    discovered,
-    bootstrapVersion,
-    enableMd2,
-    enableMd3,
-    selectedNode?.sourceLibrary,
-    selectedNode?.materialMeta?.componentTag,
-  ]);
-
-  const declarationSuggestions = useMemo(() => {
-    const baseDecls = getDeclarationAutocompleteSuggestions(
-      rawCssValue,
-      tailwindVersion,
-      discovered.cssVariables,
-      8
-    );
-
-    if (!enableMd3 && selectedNode?.sourceLibrary !== 'md3') {
-      return baseDecls;
-    }
-
-    const md3Tokens = filterMaterialStyleEntries({
-      enableMd2: false,
-      enableMd3: true,
-      sourceFilter: 'md3',
-    })
-      .filter((item) => item.kind === 'md3-token')
-      .slice(0, 4)
-      .map((item) => ({
-        label: item.name,
-        insertText: item.insertText,
-        detail: item.description,
-        badge: 'MD3 Token',
-        kind: 'variable' as const,
-      }));
-
-    return [...baseDecls, ...md3Tokens].slice(0, 10);
-  }, [
-    rawCssValue,
-    tailwindVersion,
-    discovered.cssVariables,
-    enableMd3,
-    selectedNode?.sourceLibrary,
-  ]);
+  const declarationSuggestions = useMemo(() =>
+    getDeclarationAutocompleteSuggestions(rawCssValue, utilityVersion, discovered.cssVariables, 8),
+    [rawCssValue, utilityVersion, discovered]);
 
   const explorerCatalog = useMemo(
-    () => buildClassExplorerCatalog(tailwindVersion, discovered),
-    [tailwindVersion, discovered]
+    () => buildClassExplorerCatalog(utilityVersion, discovered),
+    [utilityVersion, discovered]
   );
 
   const filteredTailwindAndUiItems = useMemo(() => {
@@ -312,7 +197,7 @@ export function CustomStylesPanel({
   }, [explorerCatalog, explorerQuery, explorerFilter]);
 
   const bootstrapExplorerClasses = useMemo(() => {
-    if (explorerFilter !== 'all' && explorerFilter !== 'bootstrap') {
+    if (uiFramework !== 'bootstrap' || (explorerFilter !== 'all' && explorerFilter !== 'bootstrap')) {
       return [];
     }
     return getBootstrapClassesForVersion(
@@ -320,34 +205,14 @@ export function CustomStylesPanel({
       explorerQuery,
       bsClassCategory
     );
-  }, [explorerFilter, bootstrapVersion, explorerQuery, bsClassCategory]);
+  }, [uiFramework, explorerFilter, bootstrapVersion, explorerQuery, bsClassCategory]);
 
   const materialExplorerEntries = useMemo(() => {
-    if (explorerFilter !== 'all' && explorerFilter !== 'material') {
-      return [];
-    }
+    if (uiFramework !== 'material' || explorerFilter === 'ui') return [];
     return filterMaterialStyleEntries({
-      enableMd2,
-      enableMd3,
-      searchQuery: explorerQuery,
+      enableMd2: false, enableMd3: false, sourceFilter: 'mui-v9', searchQuery: explorerQuery,
     });
-  }, [explorerFilter, enableMd2, enableMd3, explorerQuery]);
-
-  const bootstrapComponents = useMemo(
-    () => getBootstrapComponentsForVersion(bootstrapVersion, bsCompCategory),
-    [bootstrapVersion, bsCompCategory]
-  );
-
-  const materialComponents = useMemo(
-    () =>
-      filterMaterialComponents({
-        sourceFilter: materialSourceFilter,
-        enableMd2,
-        enableMd3,
-        searchQuery: materialSearch,
-      }),
-    [materialSourceFilter, enableMd2, enableMd3, materialSearch]
-  );
+  }, [uiFramework, explorerFilter, explorerQuery]);
 
   const handleCopyText = async (value: string, key = value) => {
     await copyTextToClipboard(value);
@@ -358,38 +223,6 @@ export function CustomStylesPanel({
   };
 
   const applyClassSuggestion = (classNameToInsert: string) => {
-    // Handle MUI / MD3 style entries seamlessly even from autocomplete
-    if (classNameToInsert.startsWith('.Mui')) {
-      if (selectedNode) {
-        onUpdateNodeMaterialMeta(selectedNode.id, (curr) => ({
-          ...curr,
-          slotOverrides: {
-            ...(curr.slotOverrides || {}),
-            [classNameToInsert]: 'borderRadius: 10px;',
-          },
-        }));
-      }
-      return;
-    }
-
-    if (classNameToInsert.startsWith('--md-')) {
-      const [prop, val = '#6750a4'] = classNameToInsert
-        .replace(/;$/, '')
-        .split(':')
-        .map((s) => s.trim());
-      if (selectedNode) {
-        onUpdateNodeMaterialMeta(selectedNode.id, (curr) => ({
-          ...curr,
-          mdTokens: { ...(curr.mdTokens || {}), [prop]: val },
-        }));
-        const nextRaw = rawCssValue.trim()
-          ? `${rawCssValue.trim()}\n${prop}: ${val};`
-          : `${prop}: ${val};`;
-        onUpdateNodeCustomCss(selectedNode.id, nextRaw);
-      }
-      return;
-    }
-
     const trimmed = classDraft.trimEnd();
     const parts = trimmed.length > 0 ? trimmed.split(/\s+/) : [];
     const lastToken = parts[parts.length - 1] || '';
@@ -446,11 +279,6 @@ export function CustomStylesPanel({
   const handleApplyMaterialStyleEntry = (entry: MaterialStyleEntry) => {
     if (!selectedNode || isMultiSelect) return;
 
-    if (entry.kind === 'md2-class') {
-      handleToggleExplorerClass(entry.insertText);
-      return;
-    }
-
     if (entry.kind === 'mui-selector' || entry.kind === 'mui-slot') {
       const key =
         entry.kind === 'mui-slot'
@@ -477,52 +305,7 @@ export function CustomStylesPanel({
       return;
     }
 
-    if (entry.kind === 'md3-token') {
-      const [varName, varVal = '#6750a4'] = entry.insertText
-        .replace(/;$/, '')
-        .split(':')
-        .map((s) => s.trim());
-      if (varName.startsWith('--md-sys-')) {
-        // Apply MD3 system variable to Theme Shared CSS
-        const nextRule = `:root {\n  ${varName}: ${varVal};\n}`;
-        if (!sharedThemeCss.includes(varName)) {
-          onChangeSharedThemeCss(`${sharedThemeCss.trim()}\n\n${nextRule}`.trim());
-        }
-      } else {
-        onUpdateNodeMaterialMeta(selectedNode.id, (curr) => ({
-          ...curr,
-          mdTokens: { ...(curr.mdTokens || {}), [varName]: varVal },
-        }));
-        const nextRaw = rawCssValue.trim()
-          ? `${rawCssValue.trim()}\n${varName}: ${varVal};`
-          : `${varName}: ${varVal};`;
-        onUpdateNodeCustomCss(selectedNode.id, nextRaw);
-      }
-      return;
-    }
-
-    if (entry.kind === 'md3-attr' || entry.kind === 'md2-attr') {
-      const [k, v = 'true'] = entry.insertText
-        .replace(/"/g, '')
-        .split('=')
-        .map((s) => s.trim());
-      if (k) {
-        handleToggleExplorerClass(selectedNode.props.className || '');
-        // Update raw CSS or attribute feedback
-        onUpdateNodeMaterialMeta(selectedNode.id, (curr) => ({
-          ...curr,
-          muiProps: { ...(curr.muiProps || {}), [k]: v },
-        }));
-      }
-    }
   };
-
-  const muiExportSnippet = useMemo(
-    () => generateMuiReactJsxExport(nodes, themeVars, true),
-    [nodes, themeVars]
-  );
-
-  const bsAssets = getBootstrapAssets(bootstrapVersion);
 
   return (
     <div
@@ -533,14 +316,12 @@ export function CustomStylesPanel({
       <div
         role="tablist"
         aria-label="Sekcje Custom Styles"
-        className="grid grid-cols-4 gap-0.5 p-1.5 border-b border-slate-200 bg-slate-50/90 shrink-0"
+        className="grid grid-cols-2 gap-0.5 p-1.5 border-b border-slate-200 bg-slate-50/90 shrink-0"
       >
         {(
           [
             { id: 'editor', label: 'CSS Editor' },
             { id: 'explorer', label: 'Explorer' },
-            { id: 'bootstrap', label: `BS ${bootstrapVersion === '4.6.2' ? 'v4' : 'v5'}` },
-            { id: 'material', label: 'MUI v9' },
           ] as const
         ).map((tab) => (
           <button
@@ -577,58 +358,9 @@ export function CustomStylesPanel({
             </span>
           </div>
 
-          {onChangeUiFramework && (
-            <div
-              role="group"
-              aria-label="Przełącz główny framework graficzny"
-              className="grid grid-cols-3 gap-1 bg-white p-1 rounded-lg border border-slate-200"
-            >
-              {(
-                [
-                  {
-                    id: 'tailwind',
-                    label: `Tailwind ${tailwindVersion}`,
-                    subTabId: 'editor',
-                    activeCls: 'bg-blue-600 text-white shadow-xs',
-                  },
-                  {
-                    id: 'bootstrap',
-                    label: `Bootstrap ${bootstrapVersion === '4.6.2' ? 'v4' : 'v5'}`,
-                    subTabId: 'bootstrap',
-                    activeCls: 'bg-violet-600 text-white shadow-xs',
-                  },
-                  {
-                    id: 'material',
-                    label: 'Material UI v9',
-                    subTabId: 'material',
-                    activeCls: 'bg-sky-600 text-white shadow-xs',
-                  },
-                ] as const
-              ).map((fw) => (
-                <button
-                  key={fw.id}
-                  type="button"
-                  data-testid={`styles-switch-framework-${fw.id}`}
-                  aria-pressed={uiFramework === fw.id}
-                  onClick={() => {
-                    onChangeUiFramework(fw.id);
-                    setSubTab(fw.subTabId);
-                  }}
-                  className={`py-1.5 px-1.5 rounded-md text-[10.5px] font-semibold transition-colors truncate ${
-                    uiFramework === fw.id
-                      ? fw.activeCls
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                  }`}
-                >
-                  {fw.label}
-                </button>
-              ))}
-            </div>
-          )}
-
+          {uiFramework === 'tailwind' && (
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-700">
-              <FileCode2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
               Tailwind CSS
             </span>
             <div
@@ -656,6 +388,8 @@ export function CustomStylesPanel({
             </div>
           </div>
 
+          )}
+          {uiFramework === 'bootstrap' && (
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-700">
               <Boxes className="w-3.5 h-3.5 text-violet-600 shrink-0" />
@@ -686,72 +420,7 @@ export function CustomStylesPanel({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 text-[10px]">
-            <span className="font-semibold text-slate-600">Material opcjonalne:</span>
-            <div className="flex items-center gap-2">
-              <label className="inline-flex items-center gap-1 cursor-pointer text-slate-700">
-                <input
-                  type="checkbox"
-                  data-testid="toggle-enable-md2"
-                  checked={enableMd2}
-                  onChange={(e) => onToggleEnableMd2(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-600"
-                />
-                <span>MD2</span>
-              </label>
-              <label className="inline-flex items-center gap-1 cursor-pointer text-slate-700">
-                <input
-                  type="checkbox"
-                  data-testid="toggle-enable-md3"
-                  checked={enableMd3}
-                  onChange={(e) => onToggleEnableMd3(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-600"
-                />
-                <span>MD3</span>
-              </label>
-            </div>
-          </div>
-
-          {(() => {
-            const summary = summarizeCanvasFrameworks(nodes, uiFramework);
-            return (
-              <div className="pt-1.5 border-t border-slate-200/80 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[10px]">
-                  <span
-                    className={`font-semibold ${
-                      summary.isAlignedWithActive
-                        ? 'text-emerald-700'
-                        : 'text-amber-700'
-                    }`}
-                  >
-                    {summary.statusLabel}
-                  </span>
-                </div>
-                {onConvertCanvasToFramework && !summary.isAlignedWithActive && (
-                  <button
-                    type="button"
-                    data-testid="styles-unify-canvas-framework-btn"
-                    onClick={() => onConvertCanvasToFramework(uiFramework)}
-                    className="w-full py-1 px-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10.5px] font-semibold transition-colors"
-                  >
-                    Ujednolić wszystkie warstwy do {UI_FRAMEWORK_PROFILES[uiFramework].label}
-                  </button>
-                )}
-              </div>
-            );
-          })()}
-
-          <div className="flex items-center justify-between text-[10px] text-slate-500">
-            <span>Arkusze CSS strony: {discovered.stylesheetCount}</span>
-            <span
-              data-testid="tailwind-runtime-badge"
-              className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-medium"
-            >
-              {discovered.tailwindDetected
-                ? `TW ${tailwindVersion} aktywny`
-                : 'Plain HTML + CSS'}
-            </span>
-          </div>
+          )}
         </section>
 
         {/* SUB-TAB 1: ELEMENT & THEME CSS EDITOR */}
@@ -894,7 +563,7 @@ export function CustomStylesPanel({
                       htmlFor="custom-styles-class-input"
                       className="block text-[10px] font-semibold text-slate-600"
                     >
-                      Klasy CSS / Atrybuty (TW {tailwindVersion} · BS {bootstrapVersion} · MUI/MD)
+                      Klasy CSS · {UI_FRAMEWORK_PROFILES[uiFramework].label}
                     </label>
                     <input
                       id="custom-styles-class-input"
@@ -910,7 +579,7 @@ export function CustomStylesPanel({
                         setClassDraft(val);
                         onUpdateNodeClass(val);
                       }}
-                      placeholder="np. btn btn-primary, flex items-center, mdc-button..."
+                      placeholder={uiFramework === 'bootstrap' ? 'btn btn-primary' : utilityVersion ? 'flex items-center' : 'custom-header'}
                       className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
                     />
 
@@ -1042,8 +711,8 @@ export function CustomStylesPanel({
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                           <span>
                             {rawCssValue.trim()
-                              ? `Poprawny CSS · brak kolizji z Tailwind ${tailwindVersion}`
-                              : `Walidator CSS ↔ Tailwind ${tailwindVersion} aktywny`}
+                              ? 'Poprawny CSS'
+                              : 'Walidator CSS aktywny'}
                           </span>
                         </div>
                       ) : (
@@ -1195,7 +864,7 @@ export function CustomStylesPanel({
               type="text"
               data-testid="class-explorer-search"
               aria-label="Szukaj w Style Explorer"
-              placeholder={`Szukaj klas, selektorów .Mui*, mdc-*, --md-*...`}
+              placeholder="Szukaj stylów…"
               value={explorerQuery}
               onChange={(e) => setExplorerQuery(e.target.value)}
               className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
@@ -1209,12 +878,12 @@ export function CustomStylesPanel({
               {(
                 [
                   { id: 'all', label: 'Wszystkie' },
-                  { id: 'tailwind', label: `TW ${tailwindVersion}` },
+                  { id: 'tailwind', label: UI_FRAMEWORK_PROFILES[uiFramework].shortLabel },
                   { id: 'bootstrap', label: `BS ${bootstrapVersion}` },
                   { id: 'material', label: 'Material' },
                   { id: 'ui', label: 'Theme' },
                 ] as const
-              ).map((tab) => (
+              ).filter(tab => tab.id === 'all' || tab.id === 'ui' || (tab.id === 'tailwind' ? !!utilityVersion : uiFramework === tab.id)).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
@@ -1232,7 +901,7 @@ export function CustomStylesPanel({
               ))}
             </div>
 
-            {(explorerFilter === 'all' || explorerFilter === 'bootstrap') && (
+            {uiFramework === 'bootstrap' && (explorerFilter === 'all' || explorerFilter === 'bootstrap') && (
               <div className="flex flex-wrap gap-1 pt-1">
                 {(
                   ['All', 'Components', 'Layout', 'Forms', 'Utilities', 'Helpers'] as const
@@ -1446,345 +1115,6 @@ export function CustomStylesPanel({
           </section>
         )}
 
-        {/* SUB-TAB 3: BOOTSTRAP v4 (4.6.2) / v5 (5.2.3) COMPONENT LIBRARY */}
-        {subTab === 'bootstrap' && (
-          <section
-            aria-label="Bootstrap Component Library"
-            data-testid="bootstrap-library-section"
-            className="space-y-3"
-          >
-            <div className="p-2.5 rounded-xl bg-violet-50/70 border border-violet-200 text-[10.5px] text-violet-900 space-y-1">
-              <div className="font-bold">{bsAssets.label}</div>
-              <p className="text-violet-700 leading-snug">{bsAssets.dependencyNote}</p>
-            </div>
-
-            <div className="flex flex-wrap gap-1" role="group" aria-label="Kategorie Bootstrap">
-              {(['All', 'Components', 'Forms', 'Layout'] as const).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  data-testid={`bs-comp-cat-${cat}`}
-                  aria-pressed={bsCompCategory === cat}
-                  onClick={() => setBsCompCategory(cat)}
-                  className={`px-2 py-1 rounded-md text-[10px] font-semibold border ${
-                    bsCompCategory === cat
-                      ? 'bg-violet-600 border-violet-600 text-white'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-2.5">
-              {bootstrapComponents.map((example) => {
-                const isPreviewOpen = previewBsId === example.id;
-                const previewDoc = isPreviewOpen
-                  ? buildBootstrapPlainHtmlDocument({
-                      nodes,
-                      themeVars,
-                      sharedThemeCss,
-                      bootstrapVersion: example.version,
-                      seo: seoMetadata,
-                      snippetHtmlOverride: example.html,
-                    })
-                  : '';
-
-                return (
-                  <div
-                    key={example.id}
-                    data-testid={`bs-component-card-${example.id}`}
-                    className="p-3 bg-white border border-slate-200 rounded-xl space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-slate-800">
-                            {example.title}
-                          </span>
-                          <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-violet-100 text-violet-800">
-                            {example.category}
-                          </span>
-                        </div>
-                        <p className="text-[10.5px] text-slate-500 leading-snug mt-0.5">
-                          {example.description}
-                        </p>
-                      </div>
-                    </div>
-
-                    {isPreviewOpen && (
-                      <div className="rounded-lg border border-slate-200 overflow-hidden bg-slate-50">
-                        <iframe
-                          title={`Podgląd ${example.title}`}
-                          data-testid={`bs-preview-iframe-${example.id}`}
-                          srcDoc={previewDoc}
-                          className="w-full h-40 border-0 bg-white"
-                          sandbox="allow-scripts"
-                        />
-                      </div>
-                    )}
-
-                    <pre className="text-[9.5px] font-mono bg-slate-950 text-slate-200 rounded-lg p-2 overflow-x-auto max-h-24">
-                      <code>{example.html}</code>
-                    </pre>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        data-testid={`bs-toggle-preview-${example.id}`}
-                        onClick={() =>
-                          setPreviewBsId((curr) =>
-                            curr === example.id ? null : example.id
-                          )
-                        }
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-semibold"
-                      >
-                        <Eye className="w-3 h-3" />
-                        {isPreviewOpen ? 'Ukryj podgląd' : 'Podgląd HTML'}
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid={`bs-insert-${example.id}`}
-                        onClick={() =>
-                          onInsertBlueprint(example.blueprint, example.title)
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[10.5px] font-semibold"
-                      >
-                        <Plus className="w-3 h-3" />
-                        Wstaw do strony
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* SUB-TAB 4: MATERIAL UI v9 + OPTIONAL MD2 & MD3 */}
-        {subTab === 'material' && (
-          <section
-            aria-label="Material UI v9 Library"
-            data-testid="material-library-section"
-            className="space-y-3"
-          >
-            <input
-              type="text"
-              data-testid="material-search-input"
-              aria-label="Szukaj komponentów Material"
-              placeholder="Szukaj (Button, NumberField, Menubar, mdc-, md-)..."
-              value={materialSearch}
-              onChange={(e) => setMaterialSearch(e.target.value)}
-              className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-
-            <div className="flex flex-wrap gap-1" role="group" aria-label="Filtr bibliotek Material">
-              <button
-                type="button"
-                data-testid="material-filter-all"
-                aria-pressed={materialSourceFilter === 'all'}
-                onClick={() => setMaterialSourceFilter('all')}
-                className={`px-2 py-1 rounded-md text-[10px] font-semibold border ${
-                  materialSourceFilter === 'all'
-                    ? 'bg-blue-600 border-blue-600 text-white'
-                    : 'bg-white border-slate-200 text-slate-600'
-                }`}
-              >
-                Wszystkie
-              </button>
-              <button
-                type="button"
-                data-testid="material-filter-mui-v9"
-                aria-pressed={materialSourceFilter === 'mui-v9'}
-                onClick={() => setMaterialSourceFilter('mui-v9')}
-                className={`px-2 py-1 rounded-md text-[10px] font-semibold border ${
-                  materialSourceFilter === 'mui-v9'
-                    ? 'bg-blue-600 border-blue-600 text-white'
-                    : 'bg-white border-slate-200 text-slate-600'
-                }`}
-              >
-                MUI v9
-              </button>
-              {enableMd2 && (
-                <button
-                  type="button"
-                  data-testid="material-filter-md2"
-                  aria-pressed={materialSourceFilter === 'md2'}
-                  onClick={() => setMaterialSourceFilter('md2')}
-                  className={`px-2 py-1 rounded-md text-[10px] font-semibold border ${
-                    materialSourceFilter === 'md2'
-                      ? 'bg-blue-600 border-blue-600 text-white'
-                      : 'bg-white border-slate-200 text-slate-600'
-                  }`}
-                >
-                  MD2 (MDC)
-                </button>
-              )}
-              {enableMd3 && (
-                <button
-                  type="button"
-                  data-testid="material-filter-md3"
-                  aria-pressed={materialSourceFilter === 'md3'}
-                  onClick={() => setMaterialSourceFilter('md3')}
-                  className={`px-2 py-1 rounded-md text-[10px] font-semibold border ${
-                    materialSourceFilter === 'md3'
-                      ? 'bg-blue-600 border-blue-600 text-white'
-                      : 'bg-white border-slate-200 text-slate-600'
-                  }`}
-                >
-                  MD3 (Web)
-                </button>
-              )}
-            </div>
-
-            {/* Copyable MUI v9 React JSX */}
-            <div className="p-2.5 bg-slate-900 rounded-xl border border-slate-800 space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[10.5px] text-slate-200 font-semibold">
-                <span className="inline-flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-                  MUI v9 JSX (z importami)
-                </span>
-                <button
-                  type="button"
-                  data-testid="copy-mui-jsx-btn"
-                  onClick={() => void handleCopyText(muiExportSnippet, 'mui-jsx')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 text-[10px]"
-                >
-                  {copiedKey === 'mui-jsx' ? (
-                    <Check className="w-3 h-3 text-emerald-400" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                  {copiedKey === 'mui-jsx' ? 'Skopiowano' : 'Kopiuj JSX'}
-                </button>
-              </div>
-              <pre className="text-[9.5px] font-mono text-slate-300 max-h-20 overflow-auto">
-                <code>{muiExportSnippet}</code>
-              </pre>
-            </div>
-
-            <div className="space-y-2.5">
-              {materialComponents.map((example) => {
-                const isPreviewOpen = previewMatId === example.id;
-                const syntheticNode: EditorNode = {
-                  id: `preview-${example.id}`,
-                  type: example.blueprint.type,
-                  name: example.blueprint.name,
-                  content: example.blueprint.content,
-                  parentId: null,
-                  props: example.blueprint.props,
-                  sourceLibrary: example.blueprint.sourceLibrary,
-                  materialMeta: example.blueprint.materialMeta,
-                  children: [],
-                };
-
-                const mdPreviewDoc =
-                  isPreviewOpen && example.source !== 'mui-v9'
-                    ? buildConditionalPlainHtmlDocument({
-                        nodes,
-                        themeVars,
-                        sharedThemeCss,
-                        seo: seoMetadata,
-                        forceMd2Assets: example.source === 'md2',
-                        forceMd3Modules: example.md3Modules || [],
-                        snippetHtmlOverride: example.htmlSnippet,
-                      })
-                    : '';
-
-                return (
-                  <div
-                    key={example.id}
-                    data-testid={`material-component-card-${example.id}`}
-                    className="p-3 bg-white border border-slate-200 rounded-xl space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs font-bold text-slate-800">
-                            {example.title}
-                          </span>
-                          <span
-                            className={`text-[9.5px] font-mono px-1.5 py-0.5 rounded font-semibold ${
-                              example.source === 'mui-v9'
-                                ? 'bg-sky-100 text-sky-800'
-                                : example.source === 'md2'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-indigo-100 text-indigo-800'
-                            }`}
-                          >
-                            {example.sourceLabel}
-                          </span>
-                        </div>
-                        <p className="text-[10.5px] text-slate-500 leading-snug mt-0.5">
-                          {example.description}
-                        </p>
-                      </div>
-                    </div>
-
-                    {isPreviewOpen && (
-                      <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50">
-                        {example.source === 'mui-v9' ? (
-                          <div data-testid={`material-react-preview-${example.id}`}>
-                            <MaterialMuiNodeView
-                              node={syntheticNode}
-                              themeVars={themeVars}
-                            />
-                          </div>
-                        ) : (
-                          <iframe
-                            title={`Podgląd ${example.title}`}
-                            data-testid={`material-html-preview-${example.id}`}
-                            srcDoc={mdPreviewDoc}
-                            className="w-full h-28 border-0 bg-white rounded"
-                            sandbox="allow-scripts"
-                          />
-                        )}
-                      </div>
-                    )}
-
-                    <pre className="text-[9.5px] font-mono bg-slate-950 text-slate-200 rounded-lg p-2 overflow-x-auto max-h-20">
-                      <code>{example.jsxSnippet || example.htmlSnippet}</code>
-                    </pre>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        data-testid={`material-toggle-preview-${example.id}`}
-                        onClick={() =>
-                          setPreviewMatId((curr) =>
-                            curr === example.id ? null : example.id
-                          )
-                        }
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-semibold"
-                      >
-                        <Eye className="w-3 h-3" />
-                        {isPreviewOpen
-                          ? 'Ukryj'
-                          : example.source === 'mui-v9'
-                            ? 'Podgląd React'
-                            : 'Podgląd HTML'}
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid={`material-insert-${example.id}`}
-                        onClick={() =>
-                          onInsertBlueprint(example.blueprint, example.title)
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10.5px] font-semibold"
-                      >
-                        <Plus className="w-3 h-3" />
-                        Wstaw do strony
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
       </div>
     </div>
   );

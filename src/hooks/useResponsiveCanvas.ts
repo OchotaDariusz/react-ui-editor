@@ -7,6 +7,10 @@ export function useResponsiveCanvas(nodes: NodesMap, namespace = 'studio') {
   const signature = useMemo(() => [...new Set(Object.values(nodes).flatMap((node) => (node.props.className ?? '').split(/\s+/).filter(isResponsiveClass)))].sort().join(' '), [nodes]);
 
   useLayoutEffect(() => {
+    if (!signature) {
+      setCss('');
+      return;
+    }
     const aliases = new Map(signature.split(' ').filter(Boolean).map((token) => [`.${CSS.escape(token)}`, `.${CSS.escape(`${namespace}-${token}`)}`]));
     const rebuild = () => {
       const next = Array.from(document.styleSheets).map((sheet) => {

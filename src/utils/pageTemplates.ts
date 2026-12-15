@@ -6,9 +6,18 @@ import {
   generateId,
   insertPageTemplateIntoTree,
 } from './editorLogic';
+import { hasCode } from './codeWorkspace';
 
 export type PageTemplateKind = 'page' | 'section';
 export type TemplateInsertMode = 'append' | 'replace';
+
+interface PageBlueprint extends NodeBlueprint {
+  page?: {
+    snippets?: string;
+    css?: string;
+    nodeIds: string[];
+  };
+}
 
 export interface CustomPageTemplateRecord {
   id: string;
@@ -18,7 +27,7 @@ export interface CustomPageTemplateRecord {
   kind: PageTemplateKind;
   nodeCount: number;
   createdAt: number;
-  root: NodeBlueprint;
+  root: PageBlueprint;
 }
 
 export const CUSTOM_PAGE_TEMPLATES_STORAGE_KEY =
@@ -33,12 +42,14 @@ export const countBlueprintNodes = (bp: NodeBlueprint): number =>
 
 export const serializeNodeSubtreeToBlueprint = (
   nodes: NodesMap,
-  nodeId: string
+  nodeId: string,
+  sourceIds?: string[]
 ): NodeBlueprint | null => {
   const node = nodes[nodeId];
   if (!node) return null;
+  sourceIds?.push(nodeId);
   const children = node.children
-    .map((childId) => serializeNodeSubtreeToBlueprint(nodes, childId))
+    .map((childId) => serializeNodeSubtreeToBlueprint(nodes, childId, sourceIds))
     .filter((item): item is NodeBlueprint => item !== null);
 
   return {
@@ -79,14 +90,16 @@ export const createCustomPageTemplateFromCanvas = (
       rootNode.children.length === 1 ? 'sekcja' : 'sekcje/sekcji'
     })`;
 
-  let templateRoot: NodeBlueprint;
+  let templateRoot: PageBlueprint;
+  const nodeIds = hasCode(nodes) || rootNode.props.pageCss ? [] as string[] : undefined;
   if (rootNode.children.length === 1) {
-    const single = serializeNodeSubtreeToBlueprint(nodes, rootNode.children[0]);
+    const single = serializeNodeSubtreeToBlueprint(nodes, rootNode.children[0], nodeIds);
     if (!single) return null;
     templateRoot = single;
   } else {
+    nodeIds?.push('root');
     const childBlueprints = rootNode.children
-      .map((childId) => serializeNodeSubtreeToBlueprint(nodes, childId))
+      .map((childId) => serializeNodeSubtreeToBlueprint(nodes, childId, nodeIds))
       .filter((item): item is NodeBlueprint => item !== null);
     if (childBlueprints.length === 0) return null;
     templateRoot = {
@@ -98,6 +111,12 @@ export const createCustomPageTemplateFromCanvas = (
       children: childBlueprints,
     };
   }
+
+  templateRoot.page = {
+    snippets: rootNode.props.codeSnippets,
+    css: rootNode.props.pageCss,
+    nodeIds: nodeIds ?? [],
+  };
 
   return {
     id: `custom-tpl-${Date.now().toString(36)}-${Math.random()
@@ -116,7 +135,7 @@ export const createCustomPageTemplateFromCanvas = (
 export const applyPageTemplateToTree = (
   prevNodes: NodesMap,
   selectedId: string,
-  blueprint: NodeBlueprint,
+  blueprint: PageBlueprint,
   mode: TemplateInsertMode,
   options?: { flattenChildrenOnReplace?: boolean },
   idFactory: () => string = generateId
@@ -128,9 +147,15 @@ export const applyPageTemplateToTree = (
   const root = prevNodes.root;
   if (!root) return { nodes: prevNodes, createdId: null };
 
+  const props = { ...root.props };
+  if (blueprint.page?.snippets) props.codeSnippets = blueprint.page.snippets;
+  else delete props.codeSnippets;
+  if (blueprint.page?.css) props.pageCss = blueprint.page.css;
+  else delete props.pageCss;
   let nextNodes: NodesMap = {
     root: {
       ...root,
+      props,
       children: [],
     },
   };
@@ -141,6 +166,17 @@ export const applyPageTemplateToTree = (
     Array.isArray(blueprint.children) &&
     blueprint.children.length > 1;
 
+  let sourceIndex = shouldFlatten ? 1 : 0;
+  const assigned = new Set(['root']);
+  const restoreId = () => {
+    const sourceId = blueprint.page?.nodeIds?.[sourceIndex++];
+    const id = typeof sourceId === 'string' && sourceId && !(sourceId in Object.prototype) && !assigned.has(sourceId)
+      ? sourceId
+      : idFactory();
+    assigned.add(id);
+    return id;
+  };
+
   if (shouldFlatten && blueprint.children) {
     let firstCreatedId: string | null = null;
     for (const sectionBp of blueprint.children) {
@@ -148,7 +184,7 @@ export const applyPageTemplateToTree = (
         nextNodes,
         'root',
         sectionBp,
-        idFactory
+        restoreId
       );
       nextNodes = res.nodes;
       if (!firstCreatedId && res.createdId) {
@@ -161,7 +197,7 @@ export const applyPageTemplateToTree = (
     };
   }
 
-  return insertPageTemplateIntoTree(nextNodes, 'root', blueprint, idFactory);
+  return insertPageTemplateIntoTree(nextNodes, 'root', blueprint, restoreId);
 };
 
 export const loadCustomPageTemplates = (): CustomPageTemplateRecord[] => {

@@ -24,6 +24,8 @@ import type {
 } from '../types/editor';
 import { buildScopedThemeOverrideCssRules } from './themeUsage';
 import { formatHtmlAttrsForJsx } from './elementMetadata';
+import { codeMarkup, hasCode, reactCodeEffect, scriptJson } from './codeWorkspace';
+import { containerTag, defaultTypeAttr, headingTag, nodeHtmlAttributes, pageStyleJsx, textTag } from './pageRendering';
 import {
   escapeHtmlAttr as escapeAttr,
   escapeHtmlText,
@@ -590,60 +592,69 @@ export const toggleNodeVisibilityInTree = (
   };
 };
 
+export interface ReactExportOptions {
+  css?: string;
+  /** Local component source and the node IDs rendered by those components. */
+  components?: {
+    names: ReadonlyMap<string, string>;
+    source: string;
+  };
+}
+
 const buildNodeJSX = (
   nodes: NodesMap,
   id: string,
   indent = '    ',
-  pretty = true
+  pretty = true,
+  includeSelectors = hasCode(nodes) || Boolean(nodes.root?.props.pageCss),
+  rootRef = false,
+  components?: ReactExportOptions['components']
 ): string => {
   const node = nodes[id];
-  if (!node) return '';
+  if (!node || (id !== 'root' && node.hidden)) return '';
   const props = node.props || {};
   const cleanClass = (props.className || '').replace(/\s+/g, ' ').trim();
   let propsStr = cleanClass ? ` className="${escapeAttr(cleanClass)}"` : '';
-  propsStr += ` data-node-id="${escapeAttr(id)}"`;
-  if (id === 'root' && hasCode(nodes)) propsStr += ' ref={codeRoot}';
-  propsStr += formatHtmlAttrsForJsx(node.htmlAttrs);
-
-  if (node.type === 'Input' && props.placeholder) {
-    propsStr += ` placeholder="${escapeAttr(props.placeholder)}"`;
+  if (includeSelectors || node.customStyleCss?.trim() || (id === 'root' && node.props.pageCss)) {
+    propsStr += ` data-node-id="${escapeAttr(id)}"`;
   }
-  if (node.type === 'Image' && props.src) {
-    propsStr += ` src="${escapeAttr(props.src)}" alt="${escapeAttr(
-      node.name || 'image'
-    )}"`;
-  }
+  if (id === 'root' && includeSelectors && rootRef) propsStr += ' ref={codeRoot}';
+  propsStr += formatHtmlAttrsForJsx(nodeHtmlAttributes(node));
 
   const nl = pretty ? '\n' : '';
   const selfSpace = pretty ? ' ' : '';
   const safeContent = escapeJsxText(node.content || '');
+  const component = components?.names.get(id);
 
-  if (node.type === 'CodeBlock') return `${indent}<div${propsStr} dangerouslySetInnerHTML={{ __html: ${scriptJson(codeMarkup(id, props))} }} />${nl}`;
+  if (node.type === 'CodeBlock') {
+    return `${indent}<div${propsStr} dangerouslySetInnerHTML={{ __html: ${scriptJson(codeMarkup(id, props))} }} />${nl}`;
+  }
 
   if (isContainerNodeType(node.type)) {
+    const tag = component ?? containerTag(node);
     if (node.children.length === 0) {
-      return `${indent}<div${propsStr}${selfSpace}/>${nl}`;
+      return `${indent}<${tag}${propsStr}${selfSpace}/>${nl}`;
     }
     const childIndent = pretty ? `${indent}  ` : '';
     const inner = node.children
-      .map((cId) => buildNodeJSX(nodes, cId, childIndent, pretty))
+      .map((cId) => buildNodeJSX(nodes, cId, childIndent, pretty, includeSelectors, false, components))
       .join('');
-    return `${indent}<div${propsStr}>${nl}${inner}${indent}</div>${nl}`;
+    return `${indent}<${tag}${propsStr}>${nl}${inner}${indent}</${tag}>${nl}`;
   }
-  if (node.type === 'Heading') {
-    return `${indent}<h2${propsStr}>${safeContent}</h2>${nl}`;
-  }
-  if (node.type === 'Text') {
-    return `${indent}<p${propsStr}>${safeContent}</p>${nl}`;
+  if (node.type === 'Heading' || node.type === 'Text') {
+    const tag = component ?? (node.type === 'Heading' ? headingTag(node) : textTag(node));
+    return `${indent}<${tag}${propsStr}>${safeContent}</${tag}>${nl}`;
   }
   if (node.type === 'Badge') {
-    return `${indent}<span${propsStr}>${safeContent}</span>${nl}`;
+    const tag = component ?? 'span';
+    return `${indent}<${tag}${propsStr}>${safeContent}</${tag}>${nl}`;
   }
   if (node.type === 'Button') {
-    return `${indent}<button type="button"${propsStr}>${safeContent}</button>${nl}`;
+    const tag = component ?? 'button';
+    return `${indent}<${tag}${defaultTypeAttr(node)}${propsStr}>${safeContent}</${tag}>${nl}`;
   }
   if (node.type === 'Input') {
-    return `${indent}<input${propsStr}${selfSpace}/>${nl}`;
+    return `${indent}<${component ?? 'input'}${propsStr}${selfSpace}/>${nl}`;
   }
   if (node.type === 'Image') {
     return `${indent}<img${propsStr}${selfSpace}/>${nl}`;
@@ -651,7 +662,7 @@ const buildNodeJSX = (
   if (node.type === 'Icon') {
     const iconTag =
       (props.iconName || 'Star').replace(/[^A-Za-z0-9_]/g, '') || 'Star';
-    return `${indent}<${iconTag}${propsStr}${selfSpace}/>${nl}`;
+    return `${indent}<${components ? 'Lucide' : ''}${iconTag}${propsStr}${selfSpace}/>${nl}`;
   }
   return '';
 };
@@ -670,13 +681,17 @@ const collectUsedIconNames = (nodes: NodesMap): string[] => {
 export const generateReactJSX = (
   nodes: NodesMap,
   seo?: SeoMetadata,
-  formatMode: JsxCodeFormatMode = 'pretty'
+  formatMode: JsxCodeFormatMode = 'pretty',
+  options: ReactExportOptions = {}
 ): string => {
-  const iconNames = collectUsedIconNames(nodes);
+  const { css, components } = options;
+  const iconNames = collectUsedIconNames(nodes).map(name => components ? `${name} as Lucide${name}` : name);
   const cleanTitle = seo?.title?.trim();
   const cleanDesc = seo?.description?.trim();
   const cleanCanonical = seo?.canonicalUrl?.trim();
   const codeEffect = reactCodeEffect(nodes);
+  const pageStyle = (css ? `<style>{${scriptJson(css)}}</style>` : '') + pageStyleJsx(nodes);
+  const includeSelectors = Boolean(pageStyle || codeEffect);
 
   if (formatMode === 'minified') {
     const iconImportMin =
@@ -684,6 +699,7 @@ export const generateReactJSX = (
         ? `import{${iconNames.join(',')}}from'lucide-react';`
         : '';
     const seoMinParts: string[] = [];
+    if (pageStyle) seoMinParts.push(pageStyle);
     if (cleanTitle) {
       seoMinParts.push(`<title>${escapeHtmlText(cleanTitle)}</title>`);
     }
@@ -697,12 +713,13 @@ export const generateReactJSX = (
         `<link rel="canonical" href="${escapeAttr(cleanCanonical)}"/>`
       );
     }
-    const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false);
+    const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false, includeSelectors, Boolean(codeEffect), components);
     const bodyMin =
       seoMinParts.length > 0
         ? `<>${seoMinParts.join('')}${rootMarkupMin}</>`
         : rootMarkupMin;
-    return `import React from'react';${iconImportMin}export default function GeneratedUI(){${codeEffect}return(${bodyMin});}`;
+    const compactEffect = codeEffect.replace(/\n\s*/g, ' ');
+    return `import React from'react';${iconImportMin}${components?.source ?? ''}export default function GeneratedUI(){${compactEffect}return(${bodyMin});}`;
   }
 
   const iconImport =
@@ -711,6 +728,7 @@ export const generateReactJSX = (
       : '';
 
   const seoLines: string[] = [];
+  if (pageStyle) seoLines.push(`      ${pageStyle}`);
 
   if (cleanTitle) {
     seoLines.push(`      <title>${escapeHtmlText(cleanTitle)}</title>`);
@@ -727,17 +745,20 @@ export const generateReactJSX = (
   }
 
   if (seoLines.length > 0) {
-    const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true);
-    return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n${codeEffect}  return (\n    <>\n${seoLines.join(
+    const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true, includeSelectors, Boolean(codeEffect), components);
+    return `import React from 'react';\n${iconImport}\n${components?.source ?? ''}export default function GeneratedUI() {\n${codeEffect}  return (\n    <>\n${seoLines.join(
       '\n'
     )}\n${rootMarkup}    </>\n  );\n}\n`;
   }
 
-  return `import React from 'react';\n${iconImport}\nexport default function GeneratedUI() {\n${codeEffect}  return (\n${buildNodeJSX(
+  return `import React from 'react';\n${iconImport}\n${components?.source ?? ''}export default function GeneratedUI() {\n${codeEffect}  return (\n${buildNodeJSX(
     nodes,
     'root',
     '    ',
-    true
+    true,
+    includeSelectors,
+    Boolean(codeEffect),
+    components
   )}  );\n}\n`;
 };
 
@@ -746,8 +767,10 @@ export const serializeNodesToJson = (nodes: NodesMap): string =>
 
 export const generateNodeJSXSnippet = (
   nodes: NodesMap,
-  nodeId: string
-): string => buildNodeJSX(nodes, nodeId, '', true).trimEnd();
+  nodeId: string,
+  components?: ReactExportOptions['components'],
+  pretty = true
+): string => buildNodeJSX(nodes, nodeId, '', pretty, false, false, components).trimEnd();
 
 export const generateNodeJSXMinifiedSnippet = (
   nodes: NodesMap,

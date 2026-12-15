@@ -10,6 +10,7 @@ import type { CodePreviewFormat } from '../utils/exportFormats';
 import { formatActiveFrameworkBadge } from '../utils/uiFrameworkEngine';
 
 interface CodeExportViewProps {
+  onEditPage: () => void;
   reactCode: string;
   htmlCode: string;
   svgCode: string;
@@ -29,6 +30,7 @@ interface CodeExportViewProps {
 }
 
 export function CodeExportView({
+  onEditPage,
   reactCode,
   htmlCode,
   svgCode,
@@ -89,6 +91,7 @@ export function CodeExportView({
           <div className="flex items-center gap-2 text-slate-100 text-sm font-semibold">
             <Code className="w-4 h-4 text-blue-400" />
             <span>{activeTab.fileName}</span>
+            <button type="button" className="rounded bg-blue-600 px-2 py-1 text-xs text-white hover:bg-blue-500" onClick={onEditPage}>Edit page source</button>
             <span
               data-testid="code-export-ui-framework-badge"
               className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
