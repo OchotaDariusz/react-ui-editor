@@ -1057,6 +1057,17 @@ export function buildCanvasFrameworkScopedCss(
 [data-canvas-artboard="true"] .collapse.show { visibility: visible; }
 [data-canvas-artboard="true"] .accordion-button { display: block; width: 100%; text-align: left; background: #e7f1ff; color: var(--bs-primary); }
 [data-canvas-artboard="true"] :is(.accordion-button,.accordion-body) { padding: 1rem; border: 1px solid #dee2e6; }
+[data-canvas-artboard="true"] .container {
+  width: 100%; max-width: none; margin-inline: auto;
+  padding-inline: ${bootstrapVersion === '4.6.2' ? '15px' : '12px'};
+}
+${[[576, 540], [768, 720], [992, 960], [1200, 1140], ...(bootstrapVersion === '5.2.3' ? [[1400, 1320]] : [])]
+  .map(([min, width]) => `@container studio-canvas (min-width: ${min}px) {
+  [data-canvas-artboard="true"] .container { max-width: ${width}px; }
+}`).join('\n')}
+[data-canvas-artboard="true"] .py-3 { padding-block: 1rem; }
+[data-canvas-artboard="true"] .mb-3 { margin-bottom: 1rem; }
+[data-canvas-artboard="true"] :is(.pe-4, .pr-4) { padding-right: 1.5rem; }
 [data-canvas-artboard="true"] .p-3 { padding: 1rem; }
 [data-canvas-artboard="true"] .p-4 { padding: 1.5rem; }
 [data-canvas-artboard="true"] .gap-3 { gap: 1rem; }

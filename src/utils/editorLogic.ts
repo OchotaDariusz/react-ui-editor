@@ -593,6 +593,7 @@ export const toggleNodeVisibilityInTree = (
 };
 
 export interface ReactExportOptions {
+  bootstrapStylesheet?: string;
   css?: string;
   /** Local component source and the node IDs rendered by those components. */
   components?: {
@@ -690,7 +691,28 @@ export const generateReactJSX = (
   const cleanDesc = seo?.description?.trim();
   const cleanCanonical = seo?.canonicalUrl?.trim();
   const codeEffect = reactCodeEffect(nodes);
-  const pageStyle = (css ? `<style>{${scriptJson(css)}}</style>` : '') + pageStyleJsx(nodes);
+  const pageStyle = pageStyleJsx(nodes, css);
+  const start = pageStyle ? '<div style={{display:"contents"}}>' : '<>';
+  const end = pageStyle ? '</div>' : '</>';
+  // Keep Bootstrap's global reset and utilities inside this export. Mount the
+  // page only once the portal exists so its script refs are ready on mount.
+  const boundary = options.bootstrapStylesheet ? `import { createPortal } from 'react-dom';
+export default function GeneratedUI() {
+  const [shadow, setShadow] = React.useState(null);
+  const attach = React.useCallback(host => {
+    if (host) setShadow(host.shadowRoot || host.attachShadow({ mode: 'open' }));
+  }, []);
+  return <div ref={attach}>{shadow && createPortal(<>
+    <link rel="stylesheet" crossOrigin="anonymous" href={${scriptJson(options.bootstrapStylesheet)}} onLoad={event => {
+      const sheet = event.currentTarget.sheet;
+      const root = Array.from(sheet.cssRules).find(rule => rule.selectorText === ':root');
+      if (root) sheet.insertRule(':host {' + root.style.cssText + '}');
+    }} />
+    <BootstrapPage />
+  </>, shadow)}</div>;
+}
+` : '';
+  const declaration = boundary ? boundary + 'function BootstrapPage' : 'export default function GeneratedUI';
   const includeSelectors = Boolean(pageStyle || codeEffect);
 
   if (formatMode === 'minified') {
@@ -716,10 +738,10 @@ export const generateReactJSX = (
     const rootMarkupMin = buildNodeJSX(nodes, 'root', '', false, includeSelectors, Boolean(codeEffect), components);
     const bodyMin =
       seoMinParts.length > 0
-        ? `<>${seoMinParts.join('')}${rootMarkupMin}</>`
+        ? `${start}${seoMinParts.join('')}${rootMarkupMin}${end}`
         : rootMarkupMin;
     const compactEffect = codeEffect.replace(/\n\s*/g, ' ');
-    return `import React from'react';${iconImportMin}${components?.source ?? ''}export default function GeneratedUI(){${compactEffect}return(${bodyMin});}`;
+    return `import React from'react';${iconImportMin}${components?.source ?? ''}${declaration.replace(/\n\s*/g, ' ')}(){${compactEffect}return(${bodyMin});}`;
   }
 
   const iconImport =
@@ -746,9 +768,9 @@ export const generateReactJSX = (
 
   if (seoLines.length > 0) {
     const rootMarkup = buildNodeJSX(nodes, 'root', '      ', true, includeSelectors, Boolean(codeEffect), components);
-    return `import React from 'react';\n${iconImport}\n${components?.source ?? ''}export default function GeneratedUI() {\n${codeEffect}  return (\n    <>\n${seoLines.join(
+    return `import React from 'react';\n${iconImport}\n${components?.source ?? ''}${declaration}() {\n${codeEffect}  return (\n    ${start}\n${seoLines.join(
       '\n'
-    )}\n${rootMarkup}    </>\n  );\n}\n`;
+    )}\n${rootMarkup}    ${end}\n  );\n}\n`;
   }
 
   return `import React from 'react';\n${iconImport}\n${components?.source ?? ''}export default function GeneratedUI() {\n${codeEffect}  return (\n${buildNodeJSX(
@@ -1163,7 +1185,8 @@ const escapeCssClassName = (cls: string): string =>
 
 export const buildThemeCssRules = (
   themeVars: ThemeVariable[],
-  nodes?: NodesMap
+  nodes?: NodesMap,
+  scope = ':root'
 ): string => {
   const rootDeclarations: string[] = [];
   const utilityRules: string[] = [];
@@ -1192,7 +1215,7 @@ export const buildThemeCssRules = (
   const parts: string[] = [];
 
   if (rootDeclarations.length > 0) {
-    parts.push(`:root {\n${rootDeclarations.join('\n')}\n}`);
+    parts.push(`${scope} {\n${rootDeclarations.join('\n')}\n}`);
     if (utilityRules.length > 0) {
       parts.push(utilityRules.join('\n'));
     }

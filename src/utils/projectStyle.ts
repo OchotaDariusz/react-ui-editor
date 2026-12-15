@@ -11,10 +11,30 @@ function withStyle(nodes: NodesMap, projectStyle: ProjectStyle): NodesMap {
     : { ...nodes, root: { ...nodes.root, projectStyle } };
 }
 
+// Only migrate the original presets when opening a save. Edited classes and
+// raw source updates belong to the author.
+function migrateMuiPresets(nodes: NodesMap) {
+  let result = nodes;
+  for (const node of Object.values(nodes)) {
+    if (node.sourceLibrary !== 'mui-v9') continue;
+    const current = node.props.className;
+    let className;
+    if (node.name === 'MUI Card Title' && current === 'text-lg font-semibold text-slate-900') className = 'studio-card-title';
+    if (node.name === 'MUI Card Body' && current === 'text-sm text-slate-600') className = 'studio-card-description';
+    if (current === 'w-full' && ['TextField', 'Menubar', 'Card', 'Alert'].includes(node.materialMeta?.componentTag ?? '')) {
+      className = 'studio-full';
+    }
+    if (!className) continue;
+    if (result === nodes) result = { ...nodes };
+    result[node.id] = { ...node, props: { ...node.props, className } };
+  }
+  return result;
+}
+
 /** Normalize legacy mixed projects once, before their first editable snapshot. */
 export function openStyledPage(nodes: NodesMap, style: ProjectStyle): NodesMap {
   const tree = adaptNewlyCreatedNodesToFramework({}, nodes, style.uiFramework, style);
-  return withStyle(tree, style);
+  return withStyle(style.uiFramework === 'material' ? migrateMuiPresets(tree) : tree, style);
 }
 
 export function changePageFramework(nodes: NodesMap, framework: UiGraphicFramework): NodesMap {

@@ -21,7 +21,7 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { LeftSidebar } from './components/LeftSidebar';
 import { changePageFramework, openStyledPage, updateStyledPage } from './utils/projectStyle';
-import { generateFrameworkHtml, generateFrameworkJsx, frameworkCanvasCss } from './utils/frameworkDocument';
+import { generateFrameworkHtml, generateFrameworkJsx, frameworkCanvasCss, scopeCanvasCss } from './utils/frameworkDocument';
 import { canvasPageCss } from './utils/responsiveCanvas';
 import type { NodesUpdater } from './utils/editorHistory';
 import { ProjectLibraryModal } from './components/ProjectLibraryModal';
@@ -1694,7 +1694,7 @@ export default function App() {
     [nodes, themeVars, seoMetadata]
   );
   const themeCssRules = useMemo(
-    () => buildThemeCssRules(themeVars, nodes),
+    () => buildThemeCssRules(themeVars, nodes, ':scope'),
     [themeVars, nodes]
   );
   const canvasFrameworkScopedCss = useMemo(
@@ -2133,24 +2133,24 @@ export default function App() {
           />
         </Suspense>
       )}
-      {themeCssRules && <style id="editor-theme-vars">{themeCssRules}</style>}
+      {themeCssRules && <style id="editor-theme-vars">{scopeCanvasCss(themeCssRules)}</style>}
       {canvasFrameworkScopedCss && (
         <style id="editor-canvas-framework-css">
           {canvasFrameworkScopedCss}
         </style>
       )}
       {sharedThemeCss.trim() && (
-        <style id="editor-shared-theme-css">{sharedThemeCss}</style>
+        <style id="editor-shared-theme-css">{scopeCanvasCss(sharedThemeCss)}</style>
       )}
       {elementCustomStyleCss && (
-        <style id="editor-element-custom-css">{elementCustomStyleCss}</style>
+        <style id="editor-element-custom-css">{scopeCanvasCss(elementCustomStyleCss)}</style>
       )}
-      {pageCss && <style id="editor-page-css">{pageCss}</style>}
+      {pageCss && <style id="editor-page-css">{scopeCanvasCss(pageCss)}</style>}
       {arbitraryGridCssRules && (
-        <style id="editor-arbitrary-grid-vars">{arbitraryGridCssRules}</style>
+        <style id="editor-arbitrary-grid-vars">{scopeCanvasCss(arbitraryGridCssRules)}</style>
       )}
       {arbitrarySizeCssRules && (
-        <style id="editor-arbitrary-size-vars">{arbitrarySizeCssRules}</style>
+        <style id="editor-arbitrary-size-vars">{scopeCanvasCss(arbitrarySizeCssRules)}</style>
       )}
       <style id="editor-responsive-canvas" data-responsive-canvas>{responsiveCanvasCss}</style>
       <div className="flex h-dvh w-full bg-slate-100 font-sans text-slate-900 overflow-hidden">

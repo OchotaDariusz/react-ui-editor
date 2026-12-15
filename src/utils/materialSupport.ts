@@ -131,7 +131,7 @@ export const MATERIAL_COMPONENT_EXAMPLES: MaterialComponentExample[] = [
       name: 'MUI v9 TextField',
       sourceLibrary: 'mui-v9',
       props: {
-        className: 'w-full',
+        className: 'studio-full',
         placeholder: 'name@company.com',
       },
       materialMeta: {
@@ -190,7 +190,7 @@ export const MATERIAL_COMPONENT_EXAMPLES: MaterialComponentExample[] = [
       name: 'MUI v9 Menubar',
       content: 'Plik, Edycja, Widok, Pomoc',
       sourceLibrary: 'mui-v9',
-      props: { className: 'w-full' },
+      props: { className: 'studio-full' },
       materialMeta: {
         componentTag: 'Menubar',
         muiProps: {
@@ -215,7 +215,7 @@ export const MATERIAL_COMPONENT_EXAMPLES: MaterialComponentExample[] = [
       type: 'Container',
       name: 'MUI v9 Card',
       sourceLibrary: 'mui-v9',
-      props: { className: 'w-full' },
+      props: { className: 'studio-full' },
       materialMeta: {
         componentTag: 'Card',
         muiProps: {
@@ -229,14 +229,14 @@ export const MATERIAL_COMPONENT_EXAMPLES: MaterialComponentExample[] = [
           name: 'MUI Card Title',
           content: 'MUI v9 Card',
           sourceLibrary: 'mui-v9',
-          props: { className: 'text-lg font-semibold text-slate-900' },
+          props: { className: 'studio-card-title' },
         },
         {
           type: 'Text',
           name: 'MUI Card Body',
           content: 'Karta oparta na tokenach Material UI v9 i stylach slotów.',
           sourceLibrary: 'mui-v9',
-          props: { className: 'text-sm text-slate-600' },
+          props: { className: 'studio-card-description' },
         },
         {
           type: 'Button',
@@ -272,7 +272,7 @@ export const MATERIAL_COMPONENT_EXAMPLES: MaterialComponentExample[] = [
       name: 'MUI v9 Alert',
       content: 'Zmiany zostały zapisane pomyślnie.',
       sourceLibrary: 'mui-v9',
-      props: { className: 'w-full' },
+      props: { className: 'studio-full' },
       materialMeta: {
         componentTag: 'Alert',
         muiProps: {
@@ -1362,8 +1362,10 @@ const muiTheme = createTheme({
 export function GeneratedMuiPage() {
 ${codeEffect}  return (
     <ThemeProvider theme={muiTheme}>
-      ${sharedCss ? `<style>{${scriptJson(sharedCss)}}</style>` : ''}${pageStyleJsx(nodes)}
+      <div style={{display:"contents"}}>
+        ${pageStyleJsx(nodes, sharedCss)}
 ${treeCode}
+      </div>
     </ThemeProvider>
   );
 }
