@@ -91,6 +91,7 @@ import type {
   ViewportMode,
 } from './types/editor';
 import {
+  isUiGraphicFramework,
   loadSavedUiGraphicFramework,
   persistUiGraphicFramework,
 } from './utils/uiFrameworkEngine';
@@ -130,6 +131,7 @@ import {
   toggleMultiSelection,
   toggleNodeVisibilityInTree,
   updateNodeInTree,
+  validateNodesMap,
   type DropPosition,
 } from './utils/editorLogic';
 import { useTemporaryFlag } from './hooks/useTemporaryFlag';
@@ -138,6 +140,7 @@ import { useResponsiveCanvas } from './hooks/useResponsiveCanvas';
 import { useWorkspacePanels } from './hooks/useWorkspacePanels';
 import { commitHistory } from './utils/editorHistory';
 import {
+  getLocalStorage,
   readStoredBoolean,
   readStoredJson,
   readStoredString,
@@ -196,19 +199,22 @@ import {
 import type { WebpageImportResult } from './utils/webpageImporter';
 import {
   buildProjectFileName,
+  createSavedProjectRecord,
   deleteSavedProject,
+  isThemeVariableList,
   loadActiveProjectId,
   loadSavedProjectsFromStorage,
   loadSavedTargetFramework,
   loadSavedThemeMode,
+  mergeSavedProject,
   parseImportedProjectJson,
   persistActiveProjectId,
-  persistSavedProjectsToStorage,
   persistTargetFramework,
   persistThemeMode,
+  projectFramework,
   renameSavedProject,
   serializeProjectToFileContent,
-  upsertSavedProject,
+  updateStoredProjects,
 } from './utils/projectStorage';
 import {
   buildArbitrarySizeCssRules,
@@ -231,27 +237,28 @@ import {
 const CodeWorkspace = lazy(() => import('./components/CodeWorkspace'));
 
 function loadInitialHistory(): HistoryState {
-  const saved = readStoredJson<NodesMap | null>(STORAGE_KEY, null, (parsed) =>
-    parsed && typeof parsed === 'object' && 'root' in parsed
-      ? (parsed as NodesMap)
-      : null
-  );
-  const style = {
-    uiFramework: loadSavedUiGraphicFramework(),
-    bootstrapVersion: readStoredString<BootstrapVersion>(BOOTSTRAP_VERSION_STORAGE_KEY, '5.2.3', ['4.6.2', '5.2.3']),
-    themeVars: loadInitialThemeVars(),
-  };
-  return { past: [], present: openStyledPage(saved ?? INITIAL_NODES, style), future: [] };
+  const saved = readStoredJson(STORAGE_KEY, INITIAL_NODES, (parsed) => {
+    const tree = validateNodesMap(parsed);
+    return tree.ok ? tree.nodes : null;
+  });
+  const style = saved.root.projectStyle;
+  const present = openStyledPage(saved, {
+    uiFramework: isUiGraphicFramework(style?.uiFramework)
+      ? style.uiFramework
+      : loadSavedUiGraphicFramework(),
+    bootstrapVersion: style?.bootstrapVersion === '4.6.2' || style?.bootstrapVersion === '5.2.3'
+      ? style.bootstrapVersion
+      : readStoredString<BootstrapVersion>(BOOTSTRAP_VERSION_STORAGE_KEY, '5.2.3', ['4.6.2', '5.2.3']),
+    themeVars: isThemeVariableList(style?.themeVars) ? style.themeVars : loadInitialThemeVars(),
+  });
+  return { past: [], present, future: [] };
 }
 
 function loadInitialThemeVars(): ThemeVariable[] {
   return readStoredJson<ThemeVariable[]>(
     THEME_STORAGE_KEY,
     DEFAULT_THEME_VARS,
-    (parsed) =>
-      Array.isArray(parsed) && parsed.length > 0
-        ? (parsed as ThemeVariable[])
-        : null
+    (parsed) => isThemeVariableList(parsed) ? parsed : null
   );
 }
 
@@ -416,7 +423,7 @@ export default function App() {
     loadSavedTargetFramework
   );
   const [codeExportFormat, setCodeExportFormat] = useState<CodePreviewFormat>(
-    () => (loadSavedTargetFramework() === 'html5' ? 'html' : 'react')
+    () => (targetFramework === 'html5' ? 'html' : 'react')
   );
   const [activeSmartGuides, setActiveSmartGuides] =
     useState<ActiveSmartGuidesState | null>(null);
@@ -445,7 +452,8 @@ export default function App() {
     loadActiveProjectId
   );
   const [projectsModalOpen, setProjectsModalOpen] = useState<boolean>(false);
-  const [projectSavedFlash, flashProjectSaved] = useTemporaryFlag(1800);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [projectSavedFlash, flashProjectSaved, clearProjectSaved] = useTemporaryFlag(1800);
   const [tailwindVersion, setTailwindVersion] = useState<TailwindVersion>(() =>
     readStoredString<TailwindVersion>(TAILWIND_VERSION_STORAGE_KEY, 'v4', [
       'v3',
@@ -543,7 +551,7 @@ export default function App() {
 
     const controller = createAutoSaveController({
       getNodes: () => nodesRef.current,
-      storage: typeof window !== 'undefined' ? window.localStorage : null,
+      storage: getLocalStorage(),
       storageKey: STORAGE_KEY,
       intervalMs: AUTO_SAVE_INTERVAL_MS,
       initialSerialized: initialSnapshot,
@@ -649,10 +657,6 @@ export default function App() {
       document.documentElement.classList.toggle('dark', themeMode === 'dark');
     }
   }, [themeMode]);
-
-  useEffect(() => {
-    persistSavedProjectsToStorage(savedProjects);
-  }, [savedProjects]);
 
   useEffect(() => {
     persistActiveProjectId(activeProjectId);
@@ -1803,6 +1807,19 @@ export default function App() {
     setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
+  const commitProjects = useCallback((update: (projects: SavedProjectRecord[]) => SavedProjectRecord[]) => {
+    const projects = updateStoredProjects(update);
+    if (!projects) {
+      clearProjectSaved();
+      setProjectError('Nie udało się zapisać zmian. Sprawdź dostęp do pamięci przeglądarki i ilość wolnego miejsca.');
+      setProjectsModalOpen(true);
+      return false;
+    }
+    setProjectError(null);
+    setSavedProjects(projects);
+    return true;
+  }, [clearProjectSaved]);
+
   const handleSaveProject = useCallback(
     ({
       name,
@@ -1813,8 +1830,7 @@ export default function App() {
       description: string;
       asNew: boolean;
     }) => {
-      const { projects, saved } = upsertSavedProject(savedProjects, {
-        id: asNew ? null : activeProjectId,
+      const saved = createSavedProjectRecord({
         name,
         description,
         nodes,
@@ -1827,14 +1843,15 @@ export default function App() {
         enableMd3: false,
         targetFramework,
         uiFramework,
-      });
-      setSavedProjects(projects);
+      }, asNew ? undefined : activeProject ?? undefined);
+      if (!commitProjects(projects => mergeSavedProject(projects, saved))) return null;
       setActiveProjectId(saved.id);
       flashProjectSaved();
+      return saved;
     },
     [
-      savedProjects,
-      activeProjectId,
+      activeProject,
+      commitProjects,
       nodes,
       themeVars,
       seoMetadata,
@@ -1862,48 +1879,37 @@ export default function App() {
   const handleOpenProject = useCallback((project: SavedProjectRecord) => {
     setCodeWorkspaceOpen(false);
     resetSource();
-    const clonedNodes = JSON.parse(JSON.stringify(project.nodes)) as NodesMap;
-
-    setSeoMetadata(JSON.parse(JSON.stringify(project.seoMeta)));
-    setSharedThemeCss(project.sharedThemeCss);
-    setTailwindVersion(project.tailwindVersion);
-    const nextFw: TargetFramework =
-      project.targetFramework === 'html5' ? 'html5' : 'react';
-    setTargetFramework(nextFw);
-    const nextUiFw: UiGraphicFramework =
-      project.uiFramework === 'shadcn' ||
-      project.uiFramework === 'bootstrap' ||
-      project.uiFramework === 'material' ||
-      project.uiFramework === 'tailwind'
-        ? project.uiFramework
-        : project.enableMd3 || project.enableMd2
-          ? 'material'
-          : 'tailwind';
-    const present = openStyledPage(clonedNodes, {
-      uiFramework: nextUiFw, bootstrapVersion: project.bootstrapVersion, themeVars: project.themeVars,
+    setSeoMetadata({ ...DEFAULT_SEO_METADATA, ...project.seoMeta });
+    setSharedThemeCss(project.sharedThemeCss ?? '');
+    setTailwindVersion(project.tailwindVersion === 'v3' ? 'v3' : 'v4');
+    handleChangeTargetFramework(project.targetFramework === 'html5' ? 'html5' : 'react');
+    const present = openStyledPage(structuredClone(project.nodes), {
+      uiFramework: projectFramework(project),
+      bootstrapVersion: project.bootstrapVersion === '4.6.2' ? '4.6.2' : '5.2.3',
+      themeVars: project.themeVars,
     });
     setHistory({ past: [], present, future: [] });
     setStyleClipboard(null);
-    setCodeExportFormat(nextFw === 'html5' ? 'html' : 'react');
     setActiveProjectId(project.id);
     setSelectedIds(['root']);
     setMultiSelectMode(false);
     setShowCode(false);
     setResponsivePreview(false);
-  }, []);
+    setPreviewMode(false);
+  }, [handleChangeTargetFramework, resetSource, setHistory]);
 
   const handleRenameProject = useCallback((projectId: string, nextName: string) => {
-    setSavedProjects((prev) => renameSavedProject(prev, projectId, nextName));
-  }, []);
+    return commitProjects(projects => renameSavedProject(projects, projectId, nextName));
+  }, [commitProjects]);
 
   const handleDeleteProject = useCallback(
     (projectId: string) => {
-      setSavedProjects((prev) => deleteSavedProject(prev, projectId));
+      if (!commitProjects(projects => deleteSavedProject(projects, projectId))) return;
       if (activeProjectId === projectId) {
         setActiveProjectId(null);
       }
     },
-    [activeProjectId]
+    [activeProjectId, commitProjects]
   );
 
   const handleDownloadProjectFile = useCallback((project: SavedProjectRecord) => {
@@ -1917,20 +1923,22 @@ export default function App() {
   const handleImportProjectFile = useCallback(
     (rawJson: string) => {
       const parsed = parseImportedProjectJson(rawJson);
-      if (!parsed) return false;
-      setSavedProjects((prev) => {
-        const withoutSame = prev.filter((item) => item.id !== parsed.id);
-        return [parsed, ...withoutSame];
-      });
+      if (!parsed) {
+        setProjectError('Wybrany plik nie jest prawidłowym projektem React UI Studio.');
+        setProjectsModalOpen(true);
+        return null;
+      }
+      if (!commitProjects(projects => mergeSavedProject(projects, parsed))) return null;
       handleOpenProject(parsed);
       flashProjectSaved();
-      return true;
+      return parsed;
     },
-    [handleOpenProject, flashProjectSaved]
+    [commitProjects, handleOpenProject, flashProjectSaved]
   );
 
   useEffect(() => {
     const onGlobalSaveKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
         handleQuickSaveProject();
@@ -2524,19 +2532,25 @@ export default function App() {
             onClose={() => setWebpageImportOpen(false)}
             onApplyImportedBlueprint={handleApplyImportedWebpage}
           />
-          <ProjectLibraryModal
-            isOpen={projectsModalOpen}
-            onClose={() => setProjectsModalOpen(false)}
-            projects={savedProjects}
-            activeProjectId={activeProjectId}
-            defaultProjectName={seoMetadata.title || 'Nowy projekt'}
-            onSaveProject={handleSaveProject}
-            onOpenProject={handleOpenProject}
-            onRenameProject={handleRenameProject}
-            onDeleteProject={handleDeleteProject}
-            onDownloadProjectFile={handleDownloadProjectFile}
-            onImportProjectFile={handleImportProjectFile}
-          />
+          {projectsModalOpen && (
+            <ProjectLibraryModal
+              onClose={() => {
+                setProjectsModalOpen(false);
+                setProjectError(null);
+              }}
+              projects={savedProjects}
+              activeProject={activeProject}
+              errorMessage={projectError}
+              onError={setProjectError}
+              defaultProjectName={seoMetadata.title || 'Nowy projekt'}
+              onSaveProject={handleSaveProject}
+              onOpenProject={handleOpenProject}
+              onRenameProject={handleRenameProject}
+              onDeleteProject={handleDeleteProject}
+              onDownloadProjectFile={handleDownloadProjectFile}
+              onImportProjectFile={handleImportProjectFile}
+            />
+          )}
           <CommandPaletteModal
             open={commandPaletteOpen}
             onClose={() => setCommandPaletteOpen(false)}

@@ -9,6 +9,7 @@ import type {
 } from '../types/editor';
 
 import { SHADCN_THEME_VARS, toShadcnNode } from './shadcn';
+import { readStoredString, writeStoredString } from './storage';
 
 export const UI_GRAPHIC_FRAMEWORK_STORAGE_KEY =
   'react_ui_editor_graphic_framework_v1';
@@ -211,28 +212,19 @@ export const UI_FRAMEWORK_PROFILES: Record<
   },
 };
 
+export function isUiGraphicFramework(value: unknown): value is UiGraphicFramework {
+  return typeof value === 'string' && Object.hasOwn(UI_FRAMEWORK_PROFILES, value);
+}
+
 export function loadSavedUiGraphicFramework(): UiGraphicFramework {
-  try {
-    if (typeof localStorage === 'undefined') return 'tailwind';
-    const raw = localStorage.getItem(UI_GRAPHIC_FRAMEWORK_STORAGE_KEY);
-    if (raw === 'shadcn' || raw === 'tailwind' || raw === 'bootstrap' || raw === 'material') {
-      return raw;
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return 'tailwind';
+  const raw = readStoredString<string>(UI_GRAPHIC_FRAMEWORK_STORAGE_KEY, 'tailwind');
+  return isUiGraphicFramework(raw) ? raw : 'tailwind';
 }
 
 export function persistUiGraphicFramework(
   framework: UiGraphicFramework
 ): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(UI_GRAPHIC_FRAMEWORK_STORAGE_KEY, framework);
-  } catch {
-    // Ignore storage write errors
-  }
+  writeStoredString(UI_GRAPHIC_FRAMEWORK_STORAGE_KEY, framework);
 }
 
 export function formatActiveFrameworkBadge(

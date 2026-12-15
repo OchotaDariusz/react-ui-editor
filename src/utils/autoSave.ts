@@ -49,11 +49,17 @@ export function formatAutoSaveTime(timestamp: number): string {
 export function persistTreeState(
   storage: StorageLike | null | undefined,
   storageKey: string,
-  nodes: NodesMap
+  nodes: NodesMap,
+  previousSerialized: string | null = null
 ): string | null {
   if (!storage) return null;
   try {
     const serialized = JSON.stringify(nodes);
+    // An idle tab must not replace a newer snapshot when its timer fires or it closes.
+    if (serialized === previousSerialized) {
+      const current = storage.getItem(storageKey);
+      if (current !== null) return current === serialized ? serialized : null;
+    }
     storage.setItem(storageKey, serialized);
     return serialized;
   } catch {
@@ -76,7 +82,7 @@ export function createAutoSaveController({
   let lastSerialized: string | null = initialSerialized;
 
   const flush = (): boolean => {
-    const serialized = persistTreeState(storage, storageKey, getNodes());
+    const serialized = persistTreeState(storage, storageKey, getNodes(), lastSerialized);
     if (serialized !== null) {
       const changed = shouldNotifyAutoSave(serialized, lastSerialized);
       lastSerialized = serialized;

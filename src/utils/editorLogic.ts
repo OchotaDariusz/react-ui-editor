@@ -1233,29 +1233,17 @@ export const removeTailwindTokenAt = (
   return tokens.filter((_, idx) => idx !== indexToRemove).join(' ');
 };
 
-const VALID_NODE_TYPES = new Set<NodeType>([
-  'CodeBlock',
-  'Container',
-  'Grid',
-  'Heading',
-  'Text',
-  'Button',
-  'Badge',
-  'Input',
-  'Image',
-  'Icon',
-]);
+type TreeValidation = { ok: true; nodes: NodesMap } | { ok: false; error: string };
 
-export const parseNodesJson = (
-  jsonText: string
-): { ok: true; nodes: NodesMap } | { ok: false; error: string } => {
-  let parsed: unknown;
+export const parseNodesJson = (jsonText: string): TreeValidation => {
   try {
-    parsed = JSON.parse(jsonText);
+    return validateNodesMap(JSON.parse(jsonText));
   } catch {
     return { ok: false, error: 'Nieprawidłowy format JSON.' };
   }
+};
 
+export const validateNodesMap = (parsed: unknown): TreeValidation => {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, error: 'Drzewo JSON musi być obiektem mapy węzłów.' };
   }
@@ -1265,22 +1253,50 @@ export const parseNodesJson = (
     return { ok: false, error: 'Brak wymaganej gałęzi głównej "root".' };
   }
 
-  for (const [key, val] of Object.entries(candidate)) {
-    if (!val || typeof val !== 'object' || Array.isArray(val)) {
+  // Follow the same links as the canvas, requiring exactly one path to every node.
+  const pending: Array<{ key: string; parentId: string | null }> = [
+    { key: 'root', parentId: null },
+  ];
+  const visited = new Set<string>();
+  while (pending.length) {
+    const { key, parentId } = pending.pop()!;
+    if (visited.has(key)) {
+      return { ok: false, error: `Węzeł "${key}" występuje w drzewie więcej niż raz.` };
+    }
+    visited.add(key);
+    const value = candidate[key];
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
       return { ok: false, error: `Nieprawidłowa struktura węzła "${key}".` };
     }
-    const node = val as Partial<EditorNode>;
-    if (typeof node.id !== 'string' || node.id !== key) {
+    const node = value as Partial<EditorNode>;
+    if (!key || key in Object.prototype || node.id !== key) {
       return { ok: false, error: `Węzeł "${key}" ma niezgodne pole "id".` };
     }
-    if (!node.type || !VALID_NODE_TYPES.has(node.type)) {
+    if (node.parentId !== parentId) {
+      return { ok: false, error: `Węzeł "${key}" ma niezgodne pole "parentId".` };
+    }
+    if (
+      typeof node.name !== 'string' ||
+      (node.content !== undefined && typeof node.content !== 'string')
+    ) {
+      return { ok: false, error: `Węzeł "${key}" ma nieprawidłową nazwę lub treść.` };
+    }
+    if (typeof node.type !== 'string' || !Object.hasOwn(ELEMENT_TEMPLATES, node.type)) {
       return {
         ok: false,
-        error: `Węzeł "${key}" ma nieobsługiwany typ "${String(node.type)}".`,
+        error: `Węzeł "${key}" ma nieobsługiwany typ ${JSON.stringify(node.type)}.`,
       };
     }
-    if (!node.props || typeof node.props !== 'object' || Array.isArray(node.props)) {
-      return { ok: false, error: `Węzeł "${key}" musi zawierać obiekt "props".` };
+    if (key === 'root' && !isContainerNodeType(node.type)) {
+      return { ok: false, error: 'Węzeł "root" musi być kontenerem lub siatką.' };
+    }
+    if (
+      !node.props ||
+      typeof node.props !== 'object' ||
+      Array.isArray(node.props) ||
+      Object.values(node.props).some(prop => typeof prop !== 'string')
+    ) {
+      return { ok: false, error: `Węzeł "${key}" musi zawierać obiekt "props" z wartościami tekstowymi.` };
     }
     if (!Array.isArray(node.children)) {
       return {
@@ -1289,15 +1305,18 @@ export const parseNodesJson = (
       };
     }
     for (const childId of node.children) {
-      if (typeof childId !== 'string' || !candidate[childId]) {
+      if (typeof childId !== 'string' || !Object.hasOwn(candidate, childId)) {
         return {
           ok: false,
-          error: `Węzeł "${key}" odwołuje się do nieistniejącego dziecka "${String(
-            childId
-          )}".`,
+          error: `Węzeł "${key}" odwołuje się do nieistniejącego dziecka ${JSON.stringify(childId)}.`,
         };
       }
+      pending.push({ key: childId, parentId: key });
     }
+  }
+
+  if (visited.size !== Object.keys(candidate).length) {
+    return { ok: false, error: 'Drzewo zawiera węzły poza gałęzią "root".' };
   }
 
   return { ok: true, nodes: candidate as NodesMap };
