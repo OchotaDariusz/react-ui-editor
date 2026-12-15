@@ -1,6 +1,7 @@
 import type { BootstrapVersion, LibrarySourceId, NodeBlueprint, UiGraphicFramework } from '../types/editor';
 import { getBootstrapComponentsForVersion } from './bootstrapSupport';
 import { MATERIAL_COMPONENT_EXAMPLES } from './materialSupport';
+import { libraryBlocks } from './libraryBlocks';
 import { SHADCN_LIBRARY_COMPONENTS } from './shadcn';
 import { UI_LIBRARY_COMPONENTS, type UiLibraryComponent } from './uiLibrary';
 import { frameworkSource } from './uiFrameworkEngine';
@@ -14,12 +15,13 @@ function tagBlueprint(blueprint: NodeBlueprint, sourceLibrary: LibrarySourceId):
 }
 
 export function frameworkLibrary(framework: UiGraphicFramework, version: BootstrapVersion): UiLibraryComponent[] {
-  if (framework === 'tailwind') return UI_LIBRARY_COMPONENTS;
   if (framework === 'shadcn') return SHADCN_LIBRARY_COMPONENTS;
+  const blocks = libraryBlocks(framework, version);
+  if (framework === 'tailwind') return [...UI_LIBRARY_COMPONENTS, ...blocks];
   const items = framework === 'bootstrap'
     ? getBootstrapComponentsForVersion(version)
     : MATERIAL_COMPONENT_EXAMPLES.filter(item => item.source === 'mui-v9');
-  return items.map(({ id, title, description, blueprint, category }) => {
+  const examples = items.map<UiLibraryComponent>(({ id, title, description, blueprint, category }) => {
     const form = category.includes('Forms');
     const navigation = category.includes('Layout');
     const feedback = category === 'Feedback' || id.includes('alert');
@@ -31,4 +33,5 @@ export function frameworkLibrary(framework: UiGraphicFramework, version: Bootstr
       blueprint: tagBlueprint(blueprint, frameworkSource(framework, version)),
     };
   });
+  return [...examples, ...blocks];
 }

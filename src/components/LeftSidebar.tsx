@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDrag } from 'react-dnd';
 import {
+  Activity,
+  CalendarDays,
+  Disc3,
+  Map,
+  Settings2,
   BookOpen,
   Bookmark,
   Clock,
@@ -70,6 +75,10 @@ import {
 } from '../utils/editorLogic';
 import type { UiLibraryComponent } from '../utils/uiLibrary';
 import { AssetsPanel } from './AssetsPanel';
+import { frameworkTemplates } from '../utils/frameworkTemplates';
+import { UI_FRAMEWORK_PROFILES } from '../utils/uiFrameworkEngine';
+import type { MoveLayer } from '../utils/layerMoves';
+import { TemplateCard } from './TemplateCard';
 import { LayerTreeItem } from './LayerTreeItem';
 import { LibraryPanel } from './LibraryPanel';
 import { SectionLibraryPanel } from './SectionLibraryPanel';
@@ -119,6 +128,8 @@ interface LeftSidebarProps {
   selectedIds: string[];
   highlightedNodeId?: string | null;
   matchingSearchIds?: ReadonlySet<string>;
+  onMoveNode: MoveLayer;
+  onChooseLayer: (id: string, additive?: boolean) => void;
   onSelectNode: (id: string, additive?: boolean) => void;
   onToggleNodeVisibility: (id: string) => void;
   onToggleNodeLock: (id: string) => void;
@@ -195,6 +206,11 @@ const PRESET_SECTIONS = [
 ] as const;
 
 const TEMPLATE_ICONS: Record<string, typeof LayoutTemplate> = {
+  'record-shop': Disc3,
+  conference: CalendarDays,
+  'city-guide': Map,
+  status: Activity,
+  workspace: Settings2,
   'saas-landing-page': LayoutTemplate,
   'portfolio-agency-page': ImageIcon,
   'auth-login-page': Lock,
@@ -455,6 +471,8 @@ export function LeftSidebar({
   selectedIds,
   highlightedNodeId,
   matchingSearchIds,
+  onMoveNode,
+  onChooseLayer,
   onSelectNode,
   onToggleNodeVisibility,
   onToggleNodeLock,
@@ -470,6 +488,10 @@ export function LeftSidebar({
   const [templateFilter, setTemplateFilter] = useState<
     'all' | 'page' | 'section' | 'custom'
   >('all');
+  const frameworkLabel = UI_FRAMEWORK_PROFILES[uiFramework].label;
+  const templates = useMemo(() => [
+    ...frameworkTemplates(uiFramework, bootstrapVersion), ...PAGE_TEMPLATES,
+  ], [uiFramework, bootstrapVersion]);
   const [templateQuery, setTemplateQuery] = useState('');
   const [templateInsertMode, setTemplateInsertMode] =
     useState<TemplateInsertMode>('replace');
@@ -708,7 +730,7 @@ export function LeftSidebar({
             aria-label={ariaLabel}
             aria-selected={leftTab === id}
             onClick={() => onChangeTab(id)}
-            className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+            className={`flex max-[1100px]:flex-col max-[1100px]:min-h-11 items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10.5px] font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
               leftTab === id
                 ? 'bg-white text-blue-600 shadow-sm border border-slate-200'
                 : 'text-slate-600 hover:text-slate-900 border border-transparent'
@@ -1032,10 +1054,10 @@ export function LeftSidebar({
           <div className="flex items-start justify-between gap-2">
             <div className="space-y-0.5">
               <h2 className="text-[11px] font-bold text-slate-500 tracking-wide">
-                Kreator szablonów stron
+                Templates · {frameworkLabel}
               </h2>
               <p className="text-[11px] text-slate-400">
-                Wybierz pełną stronę, sekcję lub zapisz własny układ.
+                Preview a layout at different widths or drag a copy onto the canvas.
               </p>
             </div>
             <button
@@ -1177,7 +1199,7 @@ export function LeftSidebar({
               const builtInItems =
                 templateFilter === 'custom'
                   ? []
-                  : PAGE_TEMPLATES.filter((tpl) => {
+                  : templates.filter((tpl) => {
                       if (
                         templateFilter !== 'all' &&
                         tpl.kind !== templateFilter
@@ -1188,7 +1210,8 @@ export function LeftSidebar({
                       return (
                         normalizeSearchText(tpl.name).includes(q) ||
                         normalizeSearchText(tpl.description).includes(q) ||
-                        normalizeSearchText(tpl.category).includes(q)
+                        normalizeSearchText(tpl.category).includes(q) ||
+                        (tpl.id.startsWith(uiFramework + '-') && normalizeSearchText(frameworkLabel + ' responsive').includes(q))
                       );
                     });
 
@@ -1258,46 +1281,19 @@ export function LeftSidebar({
                     </div>
                   ))}
 
-                  {builtInItems.map((tpl) => {
-                    const Icon = TEMPLATE_ICONS[tpl.id] || LayoutTemplate;
-                    const isFullPage = tpl.kind === 'page';
-                    return (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        data-testid={`template-card-${tpl.id}`}
-                        onClick={() =>
-                          onInsertPageTemplate(tpl.root, templateInsertMode, {
-                            flattenChildrenOnReplace: isFullPage,
-                          })
-                        }
-                        className="w-full flex items-start gap-3 p-3 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl transition-all text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                      >
-                        <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 group-hover:border-blue-200 flex items-center justify-center text-blue-600 shrink-0 mt-0.5">
-                          <Icon className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-800 group-hover:text-blue-700 truncate">
-                              {tpl.name}
-                            </span>
-                            <span
-                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                                isFullPage
-                                  ? 'bg-blue-100 text-blue-700'
-                                  : 'bg-slate-200/70 text-slate-600'
-                              }`}
-                            >
-                              {isFullPage ? 'Pełna strona' : tpl.category}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-500 leading-snug">
-                            {tpl.description}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
+                  {builtInItems.map((tpl) => (
+                    <TemplateCard
+                      key={tpl.id}
+                      template={tpl}
+                      icon={TEMPLATE_ICONS[tpl.id.replace(uiFramework + '-', '')] || LayoutTemplate}
+                      frameworkLabel={tpl.id.startsWith(uiFramework + '-') ? frameworkLabel : undefined}
+                      nodes={nodes}
+                      mode={templateInsertMode}
+                      onInsert={() => onInsertPageTemplate(tpl.root, templateInsertMode, {
+                        flattenChildrenOnReplace: tpl.kind === 'page',
+                      })}
+                    />
+                  ))}
                 </>
               );
             })()}
@@ -1610,7 +1606,8 @@ export function LeftSidebar({
               selectedIds={selectedIds}
               highlightedNodeId={highlightedNodeId}
               matchingSearchIds={matchingSearchIds}
-              onSelect={onSelectNode}
+              onSelect={onChooseLayer}
+              onMove={onMoveNode}
               onToggleVisibility={onToggleNodeVisibility}
               onToggleLock={onToggleNodeLock}
               onOpenContextMenu={handleOpenLayerContextMenu}

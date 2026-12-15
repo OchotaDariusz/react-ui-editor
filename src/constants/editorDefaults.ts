@@ -39,6 +39,13 @@ export const KEYBOARD_SHORTCUTS: KeyboardShortcutItem[] = [
     category: 'editing',
   },
   {
+    id: 'move-layer',
+    action: 'Move layer up or down',
+    description: 'Przesuwa warstwę w górę lub w dół w obrębie kontenera.',
+    keys: ['Alt', '↑ / ↓'],
+    category: 'editing',
+  },
+  {
     id: 'parent-selection',
     action: 'Parent selection',
     description: 'Przechodzi poziom wyżej do elementu nadrzędnego (lub czyści multi-selekcję).',

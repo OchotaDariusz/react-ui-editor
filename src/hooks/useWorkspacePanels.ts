@@ -21,6 +21,7 @@ export function useWorkspacePanels() {
   useEffect(() => {
     if (!compact || !drawer) return;
     const dismiss = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
       if (event.key === 'Escape' && !(event.target as HTMLElement)?.closest('input, textarea, select')) {
         event.preventDefault();
         setDrawer(null);
@@ -45,12 +46,14 @@ export function useWorkspacePanels() {
     });
   }, []);
 
+  const dismissDrawer = useCallback(() => setDrawer(null), []);
+
   return {
     compact,
     leftSidebarCollapsed: compact ? drawer !== 'left' : desktopLeft,
     rightSidebarCollapsed: compact ? drawer !== 'right' : desktopRight,
     setLeftSidebarCollapsed,
     setRightSidebarCollapsed,
-    dismissDrawer: () => setDrawer(null),
+    dismissDrawer,
   };
 }

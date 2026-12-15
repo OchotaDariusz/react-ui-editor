@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { ChevronRight, Home } from 'lucide-react';
 import type { NodesMap } from '../types/editor';
 import { getNodeBreadcrumbPath } from '../utils/editorLogic';
@@ -13,16 +14,22 @@ export function CanvasBreadcrumb({
   selectedId,
   onSelectNode,
 }: CanvasBreadcrumbProps) {
+  const track = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = track.current;
+    if (nav) nav.scrollLeft = nav.scrollWidth;
+  }, [selectedId]);
   const path = getNodeBreadcrumbPath(nodes, selectedId);
 
   if (path.length === 0) return null;
 
   return (
     <nav
+      ref={track}
       aria-label="Ścieżka elementu"
       className="h-9 px-4 bg-white border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto shrink-0"
     >
-      <ol className="flex items-center gap-1 min-w-0">
+      <ol className="flex items-center gap-1 min-w-max">
         {path.map((node, index) => {
           const isLast = index === path.length - 1;
           const displayName = node.name?.trim() || node.type;
@@ -50,10 +57,10 @@ export function CanvasBreadcrumb({
                 {node.id === 'root' && (
                   <Home className="w-3 h-3 shrink-0" aria-hidden="true" />
                 )}
-                <span>{displayName}</span>
+                <span className="max-w-[45vw] truncate">{displayName}</span>
                 {showTypeHint && (
                   <span
-                    className={`text-[10px] font-mono ${
+                    className={`hidden sm:inline text-[10px] font-mono ${
                       isLast ? 'text-blue-500' : 'text-slate-400'
                     }`}
                   >
