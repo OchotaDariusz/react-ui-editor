@@ -1,7 +1,5 @@
 import type {
   BootstrapVersion,
-  EditorNode,
-  LibrarySourceId,
   MaterialNodeMeta,
   NodeBlueprint,
   NodesMap,

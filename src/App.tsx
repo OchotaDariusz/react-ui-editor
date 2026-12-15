@@ -101,7 +101,6 @@ import {
   addNodeToTree,
   appendBulkCustomClassesToNodes,
   applyBulkClassUpdaterToNodes,
-  applyNodeVariantInTree,
   buildThemeCssRules,
   createComponentHistoryEntry,
   createSavedComponentEntry,
@@ -117,7 +116,6 @@ import {
   insertCardPresetAtTarget,
   insertIconNodeAtTarget,
   insertNewNodeAtTarget,
-  insertPageTemplateIntoTree,
   insertSavedComponentIntoTree,
   moveNodeRelativeToTarget,
   normalizeRecentSearchesStorage,
@@ -1281,17 +1279,6 @@ export default function App() {
       });
     },
     [nodes, selectedIds, commitNodes]
-  );
-
-  const handleChangeSelectedVariant = useCallback(
-    (variantId: string) => {
-      const nextNodes = applyNodeVariantInTree(nodes, selectedId, variantId);
-      commitNodes(nextNodes);
-      setComponentHistory((curr) =>
-        refreshAddedComponentHistoryEntry(curr, nextNodes, selectedId)
-      );
-    },
-    [nodes, selectedId, commitNodes]
   );
 
   const handleDuplicateSelectedNode = useCallback(() => {
@@ -2573,7 +2560,6 @@ export default function App() {
             onAppendBulkClasses={handleAppendBulkClasses}
             onClearMultiSelect={handleClearMultiSelect}
             onBulkDeleteNodes={handleBulkDeleteNodes}
-            onChangeVariant={handleChangeSelectedVariant}
             onReplaceNodes={handleReplaceNodes}
             onUpdateNodeClassById={handleUpdateNodeClassById}
             onSelectNode={(id) => handleSelectNode(id, false)}
