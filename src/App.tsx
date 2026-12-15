@@ -20,7 +20,7 @@ import { FigmaModal, type FigmaModalTab } from './components/FigmaModal';
 import { InspectorPanel } from './components/InspectorPanel';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { LeftSidebar } from './components/LeftSidebar';
-import { changePageFramework, openStyledPage, updateStyledPage } from './utils/projectStyle';
+import { bindSourceNodes, changePageFramework, openStyledPage, updateStyledPage } from './utils/projectStyle';
 import { generateFrameworkHtml, generateFrameworkJsx, frameworkCanvasCss, scopeCanvasCss } from './utils/frameworkDocument';
 import { canvasPageCss } from './utils/responsiveCanvas';
 import type { NodesUpdater } from './utils/editorHistory';
@@ -2527,11 +2527,18 @@ export default function App() {
             onClose={() => setFigmaModalOpen(false)}
             onApplyFigmaImport={handleApplyFigmaImport}
           />
-          <WebpageImportModal
-            open={webpageImportOpen}
-            onClose={() => setWebpageImportOpen(false)}
-            onApplyImportedBlueprint={handleApplyImportedWebpage}
-          />
+          {webpageImportOpen && (
+            <WebpageImportModal
+              onClose={() => setWebpageImportOpen(false)}
+              onApplyImportedBlueprint={handleApplyImportedWebpage}
+              onImportFile={page => {
+                resetSource();
+                commitNodes(bindSourceNodes(nodes, page));
+                setSelectedIds(['root']);
+                openSource();
+              }}
+            />
+          )}
           {projectsModalOpen && (
             <ProjectLibraryModal
               onClose={() => {

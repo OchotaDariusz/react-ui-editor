@@ -84,7 +84,10 @@ export function usePageSource(
     open,
     setOpen,
     flush,
-    resetPage: useCallback(() => setState({}), []),
+    resetPage: useCallback(() => {
+      setState({});
+      setLanguage('html');
+    }, []),
     panel: {
       language,
       value,

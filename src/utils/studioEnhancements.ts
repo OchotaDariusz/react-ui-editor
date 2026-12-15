@@ -276,10 +276,10 @@ export const STATIC_COMMAND_ITEMS: readonly CommandPaletteItem[] = [
   },
   {
     id: 'cmd:open-webpage-import',
-    title: 'Importuj stronę z adresu URL lub kodu HTML',
+    title: 'Importuj plik HTML, kod HTML lub stronę z URL',
     subtitle: 'Przekształć istniejącą stronę internetową w edytowalne drzewo warstw',
     category: 'project',
-    keywords: ['import', 'url', 'html', 'strona', 'skanuj'],
+    keywords: ['import', 'url', 'html', 'plik', 'file', 'strona', 'skanuj'],
   },
 ] as const;
 

@@ -94,7 +94,7 @@ export function SeoPreview({ seoMetadata, nodes }: SeoPreviewProps) {
 
       <div
         data-serp-device={device}
-        className={`bg-white border border-slate-200 rounded-lg p-3 space-y-1.5 transition-all ${
+        className={`bg-white border border-slate-200 rounded-lg p-3 space-y-1.5 transition-[max-width] ${
           device === 'mobile' ? 'max-w-[260px] mx-auto' : 'w-full'
         }`}
       >
@@ -103,12 +103,12 @@ export function SeoPreview({ seoMetadata, nodes }: SeoPreviewProps) {
             <Globe className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
           </div>
           <div className="min-w-0 leading-tight">
-            <div className="text-[11px] font-medium text-[#202124] truncate">
+            <div className="text-[11px] font-medium text-[#202124] dark:text-slate-100 truncate">
               {preview.siteName}
             </div>
             <div
               data-testid="seo-preview-url"
-              className="text-[10px] text-[#4d5156] truncate"
+              className="text-[10px] text-[#4d5156] dark:text-slate-300 truncate"
               title={preview.displayUrl}
             >
               {preview.displayUrl}
@@ -118,7 +118,7 @@ export function SeoPreview({ seoMetadata, nodes }: SeoPreviewProps) {
 
         <h4
           data-testid="seo-preview-title"
-          className="text-[15px] leading-[1.3] font-normal text-[#1a0dab] hover:underline break-words"
+          className="text-[15px] leading-[1.3] font-normal text-[#1a0dab] dark:text-blue-300 hover:underline break-words"
         >
           {preview.title}
         </h4>
@@ -128,7 +128,7 @@ export function SeoPreview({ seoMetadata, nodes }: SeoPreviewProps) {
           className={`text-[11.5px] leading-[1.45] break-words ${
             preview.isUsingFallbackDescription
               ? 'text-slate-500'
-              : 'text-[#4d5156]'
+              : 'text-[#4d5156] dark:text-slate-300'
           }`}
         >
           {preview.description}
