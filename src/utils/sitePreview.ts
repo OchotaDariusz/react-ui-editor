@@ -117,8 +117,10 @@ function elements(parent: Html.ParentNode, visit: (element: Html.Element) => voi
   }
 }
 
-export function sitePreview(site: SiteArchive, page: string, run: boolean) {
-  const doc = parse(readSource(site.files.get(page)!), { sourceCodeLocationInfo: !run });
+export function sitePreview(site: SiteArchive, page: string, mode: 'edit' | 'run' | 'canvas') {
+  const run = mode === 'run';
+  const canvas = mode === 'canvas';
+  const doc = parse(readSource(site.files.get(page)!), { sourceCodeLocationInfo: mode === 'edit' });
   const warnings = new Set<string>();
   const urls = buildResources(site, warnings);
   const nonce = crypto.randomUUID();
@@ -142,7 +144,14 @@ export function sitePreview(site: SiteArchive, page: string, run: boolean) {
       return;
     }
     element.attrs = element.attrs.filter(item => item.name !== 'integrity' && item.name !== 'data-zip-layer');
-    if (!run && loc?.startTag) {
+    if (canvas) {
+      // Canvas handlers live in the parent. Imported scripts and handlers are inert.
+      const id = tag === 'body' ? 'root' : attr('data-zip-canvas')?.value;
+      element.attrs = element.attrs.filter(item => item.name !== 'data-zip-canvas' &&
+        item.name !== 'data-node-id' && !item.name.startsWith('on') && !(tag === 'script' && item.name === 'src'));
+      if (id) element.attrs.push({ name: 'data-node-id', value: id });
+    }
+    if (loc?.startTag) {
       const selection: SiteSelection = { from: loc.startOffset, to: loc.startTag.endOffset };
       const child = childNodes[0];
       if (childNodes.length === 1 && 'value' in child && child.sourceCodeLocation && !['style', 'script'].includes(tag)) {
@@ -172,11 +181,23 @@ export function sitePreview(site: SiteArchive, page: string, run: boolean) {
   });
   if (!head) throw new Error('Nie można wyświetlić strony bez sekcji head.');
 
-  // A unique-origin sandbox keeps imported code away from editor storage.
-  // In edit mode only our click-to-source bridge may execute.
-  const scripts = run ? "'unsafe-inline' data:" : `'nonce-${nonce}'`;
+  // Canvas allows parent DOM access and forbids scripts. The two preview
+  // modes use an opaque origin, with a nonce for the click-to-source bridge.
+  const scripts = canvas ? "'none'" : run ? "'unsafe-inline' data:" : `'nonce-${nonce}'`;
   const policy = `default-src 'none'; script-src ${scripts}; style-src 'unsafe-inline' data:; img-src data:; font-src data:; media-src data:; connect-src data:; base-uri 'none'; form-action 'none'`;
-  const helper = run ? `<script type="importmap">${urls.importMap()}</script>
+  const helper = canvas ? `
+    <style>
+      [data-node-id] { cursor: grab !important; user-select: none !important; }
+      [data-node-id]:hover:not([data-zip-selected],[data-zip-drop],:has([data-node-id]:hover)) { outline: 1px solid #6091ff !important; }
+      [data-zip-selected] { outline: 2px solid #2563eb !important; outline-offset: -2px; }
+      [data-zip-drop] { outline: 2px dashed #2563eb !important; background-color: #2563eb21 !important; }
+      [data-zip-drop=top] { box-shadow:inset 0 4px #2563eb !important; }
+      [data-zip-drop=bottom] { box-shadow:inset 0 -4px #2563eb !important; }
+      [data-zip-drop=left] { box-shadow:inset 4px 0 #2563eb !important; }
+      [data-zip-drop=right] { box-shadow:inset -4px 0 #2563eb !important; }
+      [data-node-id]:is(div,section,main):empty { min-height: 48px; outline: 1px dashed #94a3b8; }
+      iframe,object,embed { pointer-events:none; }
+    </style>` : run ? `<script type="importmap">${urls.importMap()}</script>
     <script data-session="${nonce}">${sitePreviewRuntime}</script>` : `
     <style>[data-zip-layer]:hover:not(:has([data-zip-layer]:hover)){outline:2px solid #3862ed;cursor:pointer}</style>
     <script nonce="${nonce}">

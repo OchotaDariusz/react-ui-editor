@@ -96,7 +96,81 @@ export async function testSiteArchive(page) {
   assert.equal(await test('canvas-viewport').innerText(), initial);
   await open(bytes);
   await preview.getByText('Tea & coffee').waitFor();
+  await test('zip-edit-canvas').click();
+  const frame = test('canvas-viewport').getByTestId('zip-canvas-frame');
+  const canvas = frame.contentFrame();
+  await canvas.locator('h1').waitFor();
+  assert.equal(await canvas.locator('body').getAttribute('data-inline'), null);
+  assert.equal(await canvas.locator('h1').evaluate(el => getComputedStyle(el).color), 'rgb(166, 35, 88)');
+  assert.equal(await canvas.locator('img').evaluate(el => el.naturalWidth), 42);
+
+  // Mouse coordinates inside a zoomed artboard are relative to its unzoomed document.
+  async function point(selector, y = 0.5) {
+    const box = await frame.boundingBox();
+    const scale = box.width / await frame.evaluate(el => el.clientWidth);
+    const rect = await canvas.locator(selector).evaluate(el => el.getBoundingClientRect());
+    return [box.x + (rect.left + rect.width * 0.4) * scale, box.y + (rect.top + rect.height * y) * scale];
+  }
+  async function drag(from, to) {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 16 });
+    await page.mouse.move(...to);
+    await page.mouse.up();
+  }
+  await page.mouse.click(...await point('img'));
+  const images = page.getByLabel('Obraz z ZIP');
+  assert.equal(await images.inputValue(), 'images/logo%20blue.svg');
+  await images.selectOption('images/new.svg');
+  await canvas.locator(`img[src$="${updatedImage}"]`).waitFor();
+  const undo = page.getByRole('button', { name: 'Cofnij (Ctrl+Z)' });
+  await undo.click();
+  await canvas.locator(`img[src$="${Buffer.from(icon(42)).toString('base64')}"]`).waitFor();
+  await page.mouse.click(...await point('h1'));
+  await page.locator('#inspector-node-content').fill('Tea & cake');
+  await page.locator('#inspector-node-classname').fill('hero');
+  await test('zip-inspector-style').fill('letter-spacing: 2px');
+  await canvas.locator('h1.hero[style]').waitFor();
+  assert.equal(await canvas.locator('h1').innerText(), 'Tea & cake');
+  await drag(await point('h1'), await point('#go', 0.8));
+  await canvas.locator('#go + h1').waitFor();
+  await undo.click();
+  await canvas.locator('h1 + img').waitFor();
+  await page.getByRole('button', { name: 'Ponów (Ctrl+Y)' }).click();
+  await canvas.locator('#go + h1').waitFor();
+  const tile = await test('component-tile-text').boundingBox();
+  await drag([tile.x + tile.width / 2, tile.y + tile.height / 2], await point('h1', 0.8));
+  await canvas.locator('h1 + p').waitFor();
+  await undo.click();
+  await canvas.locator('h1 + a').waitFor();
+  await test('zip-canvas-apply').click();
+  await preview.getByText('Tea & cake').waitFor();
+  await test('zip-run').click();
+  await preview.locator('body[data-inline=yes][data-msg=ready]').waitFor();
+  await preview.getByText('Go', { exact: true }).click();
+  await preview.getByText('Clicked').waitFor();
+  const editedDownload = page.waitForEvent('download');
+  await test('zip-download').click();
+  const edited = unzipSync(await readFile(await (await editedDownload).path()));
+  assert.deepEqual(Object.keys(edited).sort(), Object.keys(output).sort());
+  for (const path in output) {
+    if (path !== entry) assert.deepEqual(edited[path], output[path], path);
+  }
+  const editedPage = strFromU8(edited[entry]);
+  assert.match(editedPage, /<button id="go">Go<\/button>\s*<h1[^>]*>Tea &amp; cake<\/h1>/);
+  assert.doesNotMatch(editedPage, /data-(?:node-id|zip-)|data:image/);
+  await workspace.getByLabel('Strona HTML').selectOption('demo/about.htm');
+  await test('zip-edit-canvas').click();
+  await canvas.locator('h2').waitFor();
+  await page.mouse.click(...await point('h2'));
+  await page.locator('#inspector-node-content').fill('About us');
+  const secondDownload = page.waitForEvent('download');
+  await page.keyboard.press('Control+s');
+  const second = unzipSync(await readFile(await (await secondDownload).path()));
+  assert.equal(strFromU8(second['demo/about.htm']), '<h2>About us</h2>');
+  assert.deepEqual(second[entry], edited[entry]);
   await workspace.getByLabel('Zamknij edytor ZIP').click();
+  assert.equal(await test('canvas-viewport').innerText(), initial);
   // Serve the downloaded files unchanged to prove the site also works outside Studio.
   const standalone = await page.context().browser().newPage();
   try {
@@ -104,11 +178,12 @@ export async function testSiteArchive(page) {
       const path = 'demo' + decodeURIComponent(new URL(route.request().url()).pathname);
       const contentType = { html: 'text/html', svg: 'image/svg+xml', css: 'text/css',
         js: 'text/javascript', json: 'application/json' }[path.split('.').pop()];
-      return output[path] ? route.fulfill({ contentType, body: Buffer.from(output[path]) }) : route.abort();
+      return edited[path] ? route.fulfill({ contentType, body: Buffer.from(edited[path]) }) : route.abort();
     });
     await standalone.goto('https://example.test/index.html');
     await standalone.locator('body[data-inline=yes][data-msg=ready]').waitFor();
-    assert.equal(await standalone.locator('h1').innerText(), 'Tea & coffee');
+    assert.equal(await standalone.locator('h1.hero').innerText(), 'Tea & cake');
+    assert.equal(await standalone.locator('h1').evaluate(el => getComputedStyle(el).letterSpacing), '2px');
     assert.equal(await standalone.locator('h1').evaluate(el => getComputedStyle(el).color), 'rgb(166, 35, 88)');
     assert.equal(await standalone.locator('img').evaluate(el => el.naturalWidth), 42);
     await standalone.getByText('Go', { exact: true }).click();
@@ -117,5 +192,5 @@ export async function testSiteArchive(page) {
   } finally {
     await standalone.close();
   }
-  console.log('ZIP import, sandboxed JS, CSS, modules, images, visual editing and ZIP round trip passed');
+  console.log('ZIP import, sandboxed JS, CSS, modules, images, canvas drag and drop, inspector and ZIP round trip passed');
 }

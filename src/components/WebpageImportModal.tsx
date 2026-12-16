@@ -1,3 +1,4 @@
+import type { SiteCanvasOptions } from '../hooks/useSiteCanvas';
 import { lazy, Suspense, useState } from 'react';
 import {
   AlertTriangle,
@@ -15,7 +16,7 @@ import type { SiteArchive } from '../utils/siteArchive';
 
 const SiteWorkspace = lazy(() => import('./SiteWorkspace'));
 
-interface WebpageImportModalProps {
+interface WebpageImportModalProps extends SiteCanvasOptions {
   onImportFile: (nodes: NodesMap) => void;
   onClose: () => void;
   onApplyImportedBlueprint: (
@@ -26,6 +27,8 @@ interface WebpageImportModalProps {
 
 export function WebpageImportModal({
   onImportFile,
+  canvasOpen,
+  onOpenCanvas,
   onClose,
   onApplyImportedBlueprint,
 }: WebpageImportModalProps) {
@@ -106,7 +109,7 @@ export function WebpageImportModal({
 
   if (archive) return (
     <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-white">Otwieranie ZIP…</div>}>
-      <SiteWorkspace archive={archive} onClose={onClose} />
+      <SiteWorkspace archive={archive} onClose={onClose} canvasOpen={canvasOpen} onOpenCanvas={onOpenCanvas} />
     </Suspense>
   );
 
@@ -159,7 +162,7 @@ export function WebpageImportModal({
               disabled={isScanning} onChange={handleFile}
               className="w-full rounded-lg text-xs file:mr-3 file:cursor-pointer file:rounded-lg file:bg-blue-600 file:px-3 file:py-2 file:text-white" />
             <p className="text-xs text-slate-600">
-              Edytuj HTML, CSS, JS i obrazy w osobnym oknie bez zmiany płótna.
+              Edytuj kod i obrazy lub otwórz stronę na płótnie. Bieżący projekt pozostanie bez zmian.
               Pobierz ZIP z oryginalnym układem folderów.
             </p>
           </section>

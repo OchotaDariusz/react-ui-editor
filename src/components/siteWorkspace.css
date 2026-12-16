@@ -34,3 +34,7 @@
 @media (max-width: 930px) {
   .zip-workspace .cw-preview-title button { display: none; }
 }
+@media (max-width: 450px) {
+  .zip-workspace .cw-actions button { padding-inline: 3px; white-space: normal; line-height: 1.2; }
+  .zip-workspace .cw-actions button:first-child { flex-grow: 1.35; }
+}

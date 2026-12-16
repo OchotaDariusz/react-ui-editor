@@ -1,5 +1,7 @@
+import type { SiteCanvasOptions } from '../hooks/useSiteCanvas';
+import { createSitePage } from '../utils/siteCanvas';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Download, FileArchive, Maximize2, Minimize2, Play, RotateCcw, Square, X } from 'lucide-react';
+import { Download, FileArchive, MousePointer2, Maximize2, Minimize2, Play, RotateCcw, Square, X } from 'lucide-react';
 import { fileUrl, mediaType, packSite, readSource, sourceLanguage, sitePath, type SiteArchive, type SiteFile } from '../utils/siteArchive';
 import { sitePreview, type SiteSelection } from '../utils/sitePreview';
 import { escapeHtmlText } from '../utils/escaping';
@@ -7,12 +9,12 @@ import SourceEditor from './SourceEditor';
 import './codeWorkspace.css';
 import './siteWorkspace.css';
 
-interface Props {
+interface Props extends SiteCanvasOptions {
   archive: SiteArchive;
   onClose: () => void;
 }
 
-export default function SiteWorkspace({ archive, onClose }: Props) {
+export default function SiteWorkspace({ archive, onClose, canvasOpen, onOpenCanvas }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [site, setSite] = useState(archive);
@@ -36,10 +38,11 @@ export default function SiteWorkspace({ archive, onClose }: Props) {
   const dirty = saved !== site;
 
   useLayoutEffect(() => {
+    if (canvasOpen) return;
     const element = dialog.current!;
     element.showModal();
     return () => element.close();
-  }, []);
+  }, [canvasOpen]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -49,10 +52,11 @@ export default function SiteWorkspace({ archive, onClose }: Props) {
   }, [dirty]);
 
   useEffect(() => {
+    if (canvasOpen) return;
     // Don't recreate the document on every keystroke or run code as it is typed.
     const timer = setTimeout(() => {
       try {
-        setPreview(sitePreview(site, page, running));
+        setPreview(sitePreview(site, page, running ? 'run' : 'edit'));
         setPreviewError('');
       } catch (reason) {
         setPreview(undefined);
@@ -60,7 +64,7 @@ export default function SiteWorkspace({ archive, onClose }: Props) {
       }
     }, running ? 0 : 240);
     return () => clearTimeout(timer);
-  }, [site, page, running]);
+  }, [site, page, running, canvasOpen]);
 
   useLayoutEffect(() => {
     // Never use offsets or script messages from a previous document during debounce.
@@ -120,20 +124,40 @@ export default function SiteWorkspace({ archive, onClose }: Props) {
     setSite(current => ({ ...current, files: new Map(current.files).set(path, value) }));
   }
 
-  function download() {
+  function download(current = site) {
     try {
-      const url = URL.createObjectURL(new Blob([packSite(site.files)], { type: 'application/zip' }));
+      const url = URL.createObjectURL(new Blob([packSite(current.files)], { type: 'application/zip' }));
       const link = document.createElement('a');
       link.href = url;
       link.download = archive.name.replace(/\.zip$/i, '-edited.zip');
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
-      setSaved(site);
+      setSaved(current);
       setError('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Nie udało się utworzyć ZIP.');
     }
   }
+
+  function editCanvas() {
+    try {
+      const document = createSitePage(site, page);
+      setRunning(false);
+      setPreview(undefined);
+      openFile(page);
+      onOpenCanvas({
+        document,
+        apply(next, save) {
+          setSite(next);
+          if (save) download(next);
+        },
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Nie można otworzyć strony na płótnie.');
+    }
+  }
+
+  if (canvasOpen) return null;
 
   function close() {
     if (!dirty || window.confirm('Zamknąć bez pobrania zmian w ZIP?')) onClose();
@@ -156,13 +180,16 @@ export default function SiteWorkspace({ archive, onClose }: Props) {
             {archive.pages.map(path => <option key={path}>{path}</option>)}
           </select>
           <div className="cw-actions">
+            <button type="button" onClick={editCanvas} data-testid="zip-edit-canvas">
+              <MousePointer2 />Edytuj na płótnie
+            </button>
             <button type="button" aria-pressed={running} data-testid="zip-run" onClick={() => {
               setPreview(undefined);
               setSelection(undefined);
               setRunning(!running);
               setPane('preview');
             }}>{running ? <><Square />Zatrzymaj JS</> : <><Play />Uruchom JS</>}</button>
-            <button type="button" className="cw-primary" data-testid="zip-download" onClick={download}><Download />Pobierz ZIP</button>
+            <button type="button" className="cw-primary" data-testid="zip-download" onClick={() => download()}><Download />Pobierz ZIP</button>
             <button type="button" onClick={close} aria-label="Zamknij edytor ZIP"><X /></button>
           </div>
         </header>

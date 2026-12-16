@@ -47,7 +47,7 @@ test('preview handles cyclic styles and missing files without changing the sourc
     'a.css': '@import "b.css";',
     'b.css': '@import url(a.css);',
   }));
-  const preview = sitePreview(site, 'index.html', false);
+  const preview = sitePreview(site, 'index.html', 'edit');
   assert.deepEqual(preview.warnings.sort(), ['a.css', 'missing.png']);
   assert.ok(preview.html.includes('data:text/css;base64,'));
   const selected = preview.selections.find(item => item.text === 'One & two')!;
@@ -62,7 +62,7 @@ test('preview respects local base paths, inline styles and responsive image cand
     'assets/pic.png': 'icon',
     'assets/large.png': 'large',
   }));
-  const preview = sitePreview(site, site.pages[0], false);
+  const preview = sitePreview(site, site.pages[0], 'edit');
   assert.deepEqual(preview.warnings, []);
   assert.equal(preview.html.match(/data:image\/png;base64/g)?.length, 3);
 });

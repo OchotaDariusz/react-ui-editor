@@ -7,6 +7,8 @@ import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { AutoSaveToast } from './components/AutoSaveToast';
 import { CanvasBreadcrumb } from './components/CanvasBreadcrumb';
+import { SiteCanvasFrame } from './components/SiteCanvasFrame';
+import { useSiteCanvas } from './hooks/useSiteCanvas';
 import { CanvasNode } from './components/CanvasNode';
 import { CanvasRulers } from './components/CanvasRulers';
 import { CompactCanvasTools } from './components/CompactCanvasTools';
@@ -339,6 +341,7 @@ function loadInitialAssets(): ImportedAsset[] {
 
 export default function App() {
   const { history, setHistory, commitNodes: commit, undo: handleUndo, redo: handleRedo } = useEditorHistory(loadInitialHistory);
+  const { active: site, open: openSite } = useSiteCanvas();
   const nodes = history.present;
   const { uiFramework, themeVars, bootstrapVersion } = nodes.root.projectStyle!;
   const commitNodes = useCallback((update: NodesUpdater) => {
@@ -397,7 +400,7 @@ export default function App() {
   const [responsivePreview, setResponsivePreview] = useState<boolean>(false);
   const [showCode, setShowCode] = useState<boolean>(false);
   const source = usePageSource(nodes, commitNodes, selectedId, setSelectedIds);
-  const sourceVisible = source.open && !previewMode && !showCode && !responsivePreview;
+  const sourceVisible = !site && source.open && !previewMode && !showCode && !responsivePreview;
   const openSource = () => {
     setShowCode(false);
     setPreviewMode(false);
@@ -1535,6 +1538,7 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || codeWorkspaceOpen) return;
+      if (site) return site.keydown(e);
       if (
         (e.ctrlKey || e.metaKey) &&
         e.shiftKey &&
@@ -1657,6 +1661,7 @@ export default function App() {
     previewMode,
     showCode,
     codeWorkspaceOpen,
+    site,
     showShortcutsModal,
   ]);
 
@@ -1937,6 +1942,7 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (webpageImportOpen) return;
     const onGlobalSaveKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -1946,10 +1952,16 @@ export default function App() {
     };
     window.addEventListener('keydown', onGlobalSaveKey);
     return () => window.removeEventListener('keydown', onGlobalSaveKey);
-  }, [handleQuickSaveProject]);
+  }, [handleQuickSaveProject, webpageImportOpen]);
 
   useEffect(() => {
     return subscribeToElectronMenuActions((action) => {
+      if (site) {
+        if (action === 'undo') site.undo();
+        if (action === 'redo') site.redo();
+        if (action === 'save-project') site.finish('download');
+        return;
+      }
       switch (action) {
         case 'open-projects':
           setProjectsModalOpen(true);
@@ -1998,6 +2010,7 @@ export default function App() {
       }
     });
   }, [
+    site,
     handleQuickSaveProject,
     handleImportProjectFile,
     handleExportFormat,
@@ -2160,6 +2173,7 @@ export default function App() {
         {!leftSidebarCollapsed && (
           <div className={compactWorkspace ? 'fixed inset-y-0 left-0 z-40 flex w-80 max-w-[calc(100vw-48px)] shadow-2xl [&>aside]:w-full' : 'contents'}>
           <LeftSidebar
+            site={site}
             uiFramework={uiFramework}
             bootstrapVersion={bootstrapVersion}
             leftTab={leftTab}
@@ -2223,10 +2237,11 @@ export default function App() {
 
         <main className="relative flex-1 flex flex-col min-w-0 overflow-hidden">
           <EditorToolbar
-            canUndo={history.past.length > 0}
-            canRedo={history.future.length > 0}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
+            site={site && { page: site.document.page, finish: site.finish }}
+            canUndo={(site?.history ?? history).past.length > 0}
+            canRedo={(site?.history ?? history).future.length > 0}
+            onUndo={site?.undo ?? handleUndo}
+            onRedo={site?.redo ?? handleRedo}
             confirmReset={confirmReset}
             onReset={handleResetCanvas}
             viewport={viewport}
@@ -2335,15 +2350,15 @@ export default function App() {
 
           {!previewMode && !showCode && !responsivePreview && (
             <CanvasBreadcrumb
-              nodes={nodes}
-              selectedId={selectedId}
-              onSelectNode={(id) => handleSelectNode(id, false)}
+              nodes={site?.nodes ?? nodes}
+              selectedId={site?.id ?? selectedId}
+              onSelectNode={site?.select ?? ((id) => handleSelectNode(id, false))}
             />
           )}
 
           <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
           <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
-            {showRulers && !showCode && !responsivePreview && (
+            {!site && showRulers && !showCode && !responsivePreview && (
               <CanvasRulers
                 scrollContainerRef={canvasScrollRef}
                 canvasViewportRef={canvasViewportRef}
@@ -2360,12 +2375,13 @@ export default function App() {
                 globalAnimationsEnabled ? 'enabled' : 'disabled'
               }
               className={`flex-1 overflow-auto bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] dark:bg-[radial-gradient(#334155_1px,transparent_1px)] dark:bg-slate-950 [background-size:18px_18px] ${
-                showRulers && !showCode && !responsivePreview
+                !site && showRulers && !showCode && !responsivePreview
                   ? 'pt-10 pl-10 pr-6 pb-6'
                   : 'p-6'
               }`}
               onClick={() => {
-                if (!previewMode && !showCode && !responsivePreview) {
+                if (site) site.select('root');
+                else if (!previewMode && !showCode && !responsivePreview) {
                   setSelectedIds(['root']);
                 }
               }}
@@ -2429,12 +2445,12 @@ export default function App() {
                   data-testid="canvas-viewport"
                   data-canvas-artboard="true"
                   style={{ width: canvasWidth, minWidth: canvasWidth, zoom, containerType: 'inline-size', containerName: 'studio-canvas' }}
-                  data-framework={uiFramework}
+                  data-framework={site ? 'zip' : uiFramework}
                   data-viewport={viewport}
                   data-zoom={Math.round(zoom * 100)}
                   className="relative mx-auto min-h-full flex flex-col bg-white shadow-lg rounded-xl ring-1 ring-slate-200 overflow-hidden"
                 >
-                  <CanvasNode
+                  {site ? <SiteCanvasFrame canvas={site} /> : <CanvasNode
                     id="root"
                     nodes={nodes}
                     selectedId={selectedId}
@@ -2458,8 +2474,8 @@ export default function App() {
                     onResizeNode={handleResizeNode}
                     onCommitInlineEdit={handleCommitInlineEdit}
                     onEditCode={openCodeWorkspace}
-                  />
-                  {!previewMode && (
+                  />}
+                  {!site && !previewMode && (
                     <SmartGuidesOverlay state={activeSmartGuides} />
                   )}
                 </div>
@@ -2493,22 +2509,23 @@ export default function App() {
                 setViewport(width >= 1024 ? 'desktop' : width >= 768 ? 'tablet' : 'mobile');
               }}
               onFit={fitCanvas}
-              nodeCount={Math.max(0, Object.keys(nodes).length - 1)}
-              selectionName={selectedNode?.name || 'Page'}
-              selectionCount={selectedIds.length}
-              canEdit={selectedId !== 'root' && !isNodeLockedInTree(nodes, selectedId)}
-              onDuplicate={handleDuplicateSelectedNode}
-              onDelete={selectedIds.length > 1 ? handleBulkDeleteNodes : handleDeleteSelectedNode}
+              nodeCount={Math.max(0, Object.keys(site?.nodes ?? nodes).length - 1)}
+              selectionName={site?.selected.name || selectedNode?.name || 'Page'}
+              selectionCount={site ? 1 : selectedIds.length}
+              canEdit={site ? site.id !== 'root' && !site.locked : selectedId !== 'root' && !isNodeLockedInTree(nodes, selectedId)}
+              onDuplicate={site?.duplicate ?? handleDuplicateSelectedNode}
+              onDelete={site?.remove ?? (selectedIds.length > 1 ? handleBulkDeleteNodes : handleDeleteSelectedNode)}
               onGroup={() => handleGroupNodesIntoContainer(selectedIds)}
             />
           )}
 
           {compactWorkspace && !showCode && !responsivePreview && !previewMode && !codeWorkspaceOpen && (
             <CompactCanvasTools
-              nodes={nodes}
-              selectedId={selectedIds.length === 1 && !isNodeLockedInTree(nodes, selectedId) ? selectedId : 'root'}
-              onMove={handleMoveNode}
-              onBrowse={(tab) => { setLeftTab(tab); setLeftSidebarCollapsed(false); }}
+              showTemplates={!site}
+              nodes={site?.nodes ?? nodes}
+              selectedId={site?.id ?? (selectedIds.length === 1 && !isNodeLockedInTree(nodes, selectedId) ? selectedId : 'root')}
+              onMove={site?.move ?? handleMoveNode}
+              onBrowse={(tab) => { if (!site) setLeftTab(tab); setLeftSidebarCollapsed(false); }}
               onInspect={() => setRightSidebarCollapsed(false)}
             />
           )}
@@ -2529,6 +2546,16 @@ export default function App() {
           />
           {webpageImportOpen && (
             <WebpageImportModal
+              canvasOpen={Boolean(site)}
+              onOpenCanvas={session => {
+                setPreviewMode(false);
+                setShowCode(false);
+                setResponsivePreview(false);
+                setCommandPaletteOpen(false);
+                if (compactWorkspace) dismissDrawer();
+                else setRightSidebarCollapsed(false);
+                openSite(session);
+              }}
               onClose={() => setWebpageImportOpen(false)}
               onApplyImportedBlueprint={handleApplyImportedWebpage}
               onImportFile={page => {
@@ -2570,13 +2597,14 @@ export default function App() {
         {!rightSidebarCollapsed && (
           <div className={compactWorkspace ? 'fixed inset-y-0 right-0 z-40 flex w-[360px] max-w-[calc(100vw-48px)] shadow-2xl [&>aside]:w-full' : 'contents'}>
           <InspectorPanel
+            site={site}
             responsiveViewport={viewport}
             onChangeResponsiveViewport={changeViewport}
-            selectedId={selectedId}
-            selectedIds={selectedIds}
-            selectedNode={selectedNode}
-            nodes={nodes}
-            onUpdateNode={handleUpdateSelectedNode}
+            selectedId={site?.id ?? selectedId}
+            selectedIds={site ? [site.id] : selectedIds}
+            selectedNode={site?.selected ?? selectedNode}
+            nodes={site?.nodes ?? nodes}
+            onUpdateNode={site?.update ?? handleUpdateSelectedNode}
             onBulkUpdateClassName={handleBulkUpdateClassName}
             onAppendBulkClasses={handleAppendBulkClasses}
             onClearMultiSelect={handleClearMultiSelect}

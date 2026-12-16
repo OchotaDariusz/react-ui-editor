@@ -1,3 +1,4 @@
+import type { SiteCanvas } from '../hooks/useSiteCanvas';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDrag } from 'react-dnd';
 import {
@@ -84,6 +85,7 @@ import { LibraryPanel } from './LibraryPanel';
 import { SectionLibraryPanel } from './SectionLibraryPanel';
 
 interface LeftSidebarProps {
+  site?: SiteCanvas;
   uiFramework: UiGraphicFramework;
   bootstrapVersion: BootstrapVersion;
   leftTab: LeftTab;
@@ -431,6 +433,7 @@ function DraggableSavedComponentCard({
 }
 
 export function LeftSidebar({
+  site,
   leftTab,
   onChangeTab,
   onAddNode,
@@ -668,6 +671,20 @@ export function LeftSidebar({
         )}
       </div>
 
+      {site ? (
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          <div className="grid grid-cols-3 gap-1">
+            {BASIC_COMPONENTS.filter(item => ['Container', 'Heading', 'Text', 'Button', 'Input', 'Image'].includes(item.type))
+              .map(({ type, label, icon }) => (
+                <DraggableBasicComponentTile key={type} type={type} icon={icon} label={label}
+                  onClickAdd={() => site.add(type)} />
+              ))}
+          </div>
+          <h2 className="font-semibold text-xs text-slate-600">Warstwy · ZIP</h2>
+          <LayerTreeItem id="root" nodes={site.nodes} selectedId={site.id} selectedIds={[site.id]}
+            onSelect={site.select} onMove={site.move} onToggleVisibility={site.visibility} onToggleLock={site.lock} />
+        </div>
+      ) : <>
       <div
         role="tablist"
         aria-label="Panel zasobów"
@@ -1727,6 +1744,7 @@ export function LeftSidebar({
           )}
         </div>
       )}
+      </>}
     </aside>
   );
 }
