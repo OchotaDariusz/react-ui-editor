@@ -104,8 +104,12 @@ export function useSiteCanvas() {
   }
 
   return { open, active: {
-    document, nodes, history, undo, redo, finish, keydown, id, selected, locked,
+    document, nodes, history, undo, redo, finish, keydown, id, selected, locked, dirty,
     select, add, move, remove, duplicate,
+    importStyles(css: string) {
+      commitNodes(prev => updateNodeInTree(prev, 'root', 'pageCss',
+        [prev.root.props.pageCss, css].filter(Boolean).join('\n\n'), true));
+    },
     update(key: string, value: string, prop = false) {
       if (locked) return;
       commitNodes(prev => {
@@ -126,7 +130,3 @@ export function useSiteCanvas() {
 }
 
 export type SiteCanvas = NonNullable<ReturnType<typeof useSiteCanvas>['active']>;
-export interface SiteCanvasOptions {
-  canvasOpen: boolean;
-  onOpenCanvas: (session: Session) => void;
-}

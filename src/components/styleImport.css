@@ -1,0 +1,35 @@
+.style-import {
+  --si-line: #d7dfeb; --si-fg: #172033; --si-muted: #526078; --si-bg: #fff; --si-panel: #f7f9fc;
+  margin: auto; width: min(94vw, 560px); max-height: 92dvh; overflow: auto;
+  padding: 0; border-radius: 14px; border: 1px solid var(--si-line);
+  background: var(--si-bg); color: var(--si-fg); font: 13px/1.5 system-ui, sans-serif;
+  box-shadow: 0 24px 80px #06112440;
+}
+html.dark .style-import {
+  --si-line: #34425b; --si-fg: #e2e8f0; --si-muted: #b6c4d9; --si-bg: #101827; --si-panel: #0a1120;
+  color-scheme: dark;
+}
+.style-import::backdrop { background: #05122b66; backdrop-filter: blur(3px); }
+.style-import :is(header,footer,.si-sources,.si-upload) { display: flex; align-items: center; gap: 9px; }
+.style-import :is(header,footer) { padding: 12px 18px; }
+.style-import header { border-bottom: 1px solid var(--si-line); }
+.style-import footer { border-top: 1px solid var(--si-line); justify-content: flex-end; }
+.style-import h2 { flex: 1; font-weight: 650; font-size: 15px; }
+.style-import .si-body, .style-import .si-field { display: grid; min-width: 0; gap: 6px; overflow-wrap: anywhere; }
+.style-import .si-body { padding: 16px 18px; gap: 14px; }
+.style-import .si-field { font-weight: 600; }
+.style-import p { color: var(--si-muted); font-size: 12px; }
+.style-import p[role=alert] { color: #be123c; }
+html.dark .style-import p[role=alert] { color: #fda4af; }
+.style-import :is(button,.si-upload,select,textarea) {
+  font: inherit; background: var(--si-panel); border: 1px solid var(--si-line); color: inherit;
+  border-radius: 7px; padding: 7px 10px; cursor: pointer; min-width: 0;
+}
+.style-import .si-field select, .style-import .si-sources select { flex: 1; font-weight: 450; text-overflow: ellipsis; }
+.style-import .si-field textarea { width: 100%; font: 12px/1.55 ui-monospace, monospace; height: min(30dvh, 220px); cursor: text; resize: vertical; }
+.style-import .si-upload { position: relative; flex: none; overflow: hidden; }
+.style-import .si-upload:focus-within { outline: 2px solid #4672ee; }
+.style-import .si-upload input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.style-import footer button:last-child { background: #3156de; color: white; font-weight: 600; border-color: transparent; }
+.style-import button:disabled { opacity: .5; cursor: default; }
+.style-import :is(button,.si-upload):hover { filter: brightness(.94); }

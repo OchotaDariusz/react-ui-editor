@@ -30,8 +30,8 @@ test('ZIP finds the top index and resolves local paths from nested pages and CSS
   assert.deepEqual(output['dist/index.html'], strToU8('<p>Home</p>'));
 });
 
-test('ZIP rejects missing pages, ambiguous paths, traversal, and oversized file counts', async () => {
-  await assert.rejects(readSiteArchive(archive({ 'page.css': 'p{}' })), /HTML|html/);
+test('ZIP supports code-only workspaces and rejects ambiguous paths, traversal, and oversized file counts', async () => {
+  assert.deepEqual((await readSiteArchive(archive({ 'page.css': 'p{}' }))).pages, []);
   for (const path of ['../page.html', '/index.html', 'folder/../index.html', 'C:\\index.html', 'folder/__proto__', './index.html']) {
     await assert.rejects(readSiteArchive(archive({ 'index.html': 'page', [path]: 'other' })), /ścieżka/);
   }

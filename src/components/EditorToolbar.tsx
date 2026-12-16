@@ -16,7 +16,7 @@ import { ZOOM_LEVELS } from '../utils/editorLogic';
 import { searchNodesByName } from '../utils/layerSearch';
 
 interface EditorToolbarProps {
-  site?: { page: string; finish: (mode: 'apply' | 'download' | 'cancel') => void };
+  site?: { page: string; zip: boolean; finish: (mode: 'apply' | 'download' | 'cancel') => void };
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -188,13 +188,13 @@ export function EditorToolbar(props: EditorToolbarProps) {
     <header ref={toolbarRef} className="studio-toolbar" aria-label="Narzędzia edytora">
       {props.site ? (
         <div className="studio-toolbar-primary flex-wrap">
-          <div className="studio-project-copy"><span className="studio-eyebrow">ZIP · Płótno</span>
+          <div className="studio-project-copy"><span className="studio-eyebrow">{props.site.zip ? 'ZIP' : 'Pliki'} · Płótno</span>
             <strong title={props.site.page}>{props.site.page}</strong>
           </div>
           <div className="studio-primary-actions">
             <button type="button" className="studio-tool" onClick={() => props.site?.finish('cancel')}>Anuluj</button>
             <button type="button" data-testid="zip-canvas-apply" className="studio-tool is-active"
-              onClick={() => props.site?.finish('apply')}>Zastosuj w ZIP</button>
+              onClick={() => props.site?.finish('apply')}>{props.site.zip ? 'Zastosuj w ZIP' : 'Zastosuj w pliku'}</button>
             <button type="button" className="studio-export-button" data-testid="zip-canvas-download"
               onClick={() => props.site?.finish('download')}><FileDown size={15} />Pobierz ZIP</button>
           </div>

@@ -1,3 +1,5 @@
+import { WorkspaceExplorer } from './WorkspaceExplorer';
+import type { SiteWorkspaceModel } from '../hooks/useSiteWorkspace';
 import type { SiteCanvas } from '../hooks/useSiteCanvas';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDrag } from 'react-dnd';
@@ -85,6 +87,7 @@ import { LibraryPanel } from './LibraryPanel';
 import { SectionLibraryPanel } from './SectionLibraryPanel';
 
 interface LeftSidebarProps {
+  workspace: SiteWorkspaceModel;
   site?: SiteCanvas;
   uiFramework: UiGraphicFramework;
   bootstrapVersion: BootstrapVersion;
@@ -433,6 +436,7 @@ function DraggableSavedComponentCard({
 }
 
 export function LeftSidebar({
+  workspace,
   site,
   leftTab,
   onChangeTab,
@@ -671,6 +675,11 @@ export function LeftSidebar({
         )}
       </div>
 
+      {!workspace.visible && (
+        <div className="workspace-sidebar">
+          <WorkspaceExplorer key={workspace.site.name} workspace={workspace} sidebar />
+        </div>
+      )}
       {site ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
           <div className="grid grid-cols-3 gap-1">
@@ -680,7 +689,7 @@ export function LeftSidebar({
                   onClickAdd={() => site.add(type)} />
               ))}
           </div>
-          <h2 className="font-semibold text-xs text-slate-600">Warstwy · ZIP</h2>
+          <h2 className="font-semibold text-xs text-slate-600">Warstwy · {site.document.zip ? 'ZIP' : 'HTML'}</h2>
           <LayerTreeItem id="root" nodes={site.nodes} selectedId={site.id} selectedIds={[site.id]}
             onSelect={site.select} onMove={site.move} onToggleVisibility={site.visibility} onToggleLock={site.lock} />
         </div>

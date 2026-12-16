@@ -1,4 +1,4 @@
-import { parser as cssParser } from '@lezer/css';
+import { elements, mapCssUrls } from './siteResources';
 import { parse as moduleImports } from 'es-module-lexer/js';
 import { parse, parseFragment, serialize, type DefaultTreeAdapterTypes as Html } from 'parse5';
 import { parseSrcset, stringifySrcset } from 'srcset';
@@ -50,24 +50,7 @@ function buildResources(site: SiteArchive, warnings: Set<string>) {
   }
 
   function css(from: string, source: string) {
-    let output = '';
-    let offset = 0;
-    cssParser.parse(source).iterate({
-      enter({ name, node, from: start, to: end }) {
-        const imported = name === 'StringLiteral' && node.parent?.name === 'ImportStatement';
-        if (!imported && name !== 'CallLiteral') return;
-        const raw = source.slice(start, end);
-        if (!imported && !/^url\(/i.test(raw)) return;
-        const value = (imported ? raw : raw.slice(4, -1)).trim().replace(/^(['"])(.*)\1$/, '$2');
-        const url = resource(from, value);
-        if (url !== value) {
-          output += source.slice(offset, start) + 'url("' + url.replaceAll('"', '%22') + '")';
-          offset = end;
-        }
-        return false;
-      },
-    });
-    return output + source.slice(offset);
+    return mapCssUrls(source, value => resource(from, value));
   }
 
   // Data URLs have no directory. Give module dependencies stable specifiers
@@ -107,14 +90,6 @@ function buildResources(site: SiteArchive, warnings: Set<string>) {
   }
 
   return { resource, css, js, importMap };
-}
-
-function elements(parent: Html.ParentNode, visit: (element: Html.Element) => void) {
-  for (const node of parent.childNodes) {
-    if (!('tagName' in node)) continue;
-    visit(node);
-    elements('content' in node ? node.content : node, visit);
-  }
 }
 
 export function sitePreview(site: SiteArchive, page: string, mode: 'edit' | 'run' | 'canvas') {

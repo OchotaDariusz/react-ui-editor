@@ -8,6 +8,7 @@ import { HTML5Backend } from 'react-dnd-html5-backend';
 import { AutoSaveToast } from './components/AutoSaveToast';
 import { CanvasBreadcrumb } from './components/CanvasBreadcrumb';
 import { SiteCanvasFrame } from './components/SiteCanvasFrame';
+import { useSiteWorkspace } from './hooks/useSiteWorkspace';
 import { useSiteCanvas } from './hooks/useSiteCanvas';
 import { CanvasNode } from './components/CanvasNode';
 import { CanvasRulers } from './components/CanvasRulers';
@@ -236,6 +237,7 @@ import {
   toggleNodeLockInTree,
 } from './utils/alignAndLock';
 
+const SiteWorkspace = lazy(() => import('./components/SiteWorkspace'));
 const CodeWorkspace = lazy(() => import('./components/CodeWorkspace'));
 
 function loadInitialHistory(): HistoryState {
@@ -341,7 +343,8 @@ function loadInitialAssets(): ImportedAsset[] {
 
 export default function App() {
   const { history, setHistory, commitNodes: commit, undo: handleUndo, redo: handleRedo } = useEditorHistory(loadInitialHistory);
-  const { active: site, open: openSite } = useSiteCanvas();
+  const canvas = useSiteCanvas();
+  const site = canvas.active;
   const nodes = history.present;
   const { uiFramework, themeVars, bootstrapVersion } = nodes.root.projectStyle!;
   const commitNodes = useCallback((update: NodesUpdater) => {
@@ -1685,6 +1688,14 @@ export default function App() {
   const renderDocument = useCallback((tree: NodesMap, includeScripts = false) =>
     generateFrameworkHtml(tree, { ...documentOptions, includeScripts }), [documentOptions]);
   const generatedHtml = useMemo(() => renderDocument(nodes, true), [nodes, renderDocument]);
+  const workspace = useSiteWorkspace(generatedHtml, canvas, css => {
+    commitNodes(current => {
+      const props = current.root.props;
+      const pageCss = [props.pageCss, css].filter(Boolean).join('\n\n');
+      return { ...current, root: { ...current.root, props: { ...props, pageCss } } };
+    });
+    if (compactWorkspace) dismissDrawer();
+  });
   const generatedSvg = useMemo(
     () => generateStaticSvgExport(nodes, themeVars, seoMetadata),
     [nodes, themeVars, seoMetadata]
@@ -1942,7 +1953,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (webpageImportOpen) return;
+    if (webpageImportOpen || workspace.visible || site) return;
     const onGlobalSaveKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -1952,7 +1963,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onGlobalSaveKey);
     return () => window.removeEventListener('keydown', onGlobalSaveKey);
-  }, [handleQuickSaveProject, webpageImportOpen]);
+  }, [handleQuickSaveProject, webpageImportOpen, workspace.visible, site]);
 
   useEffect(() => {
     return subscribeToElectronMenuActions((action) => {
@@ -2174,6 +2185,7 @@ export default function App() {
           <div className={compactWorkspace ? 'fixed inset-y-0 left-0 z-40 flex w-80 max-w-[calc(100vw-48px)] shadow-2xl [&>aside]:w-full' : 'contents'}>
           <LeftSidebar
             site={site}
+            workspace={workspace}
             uiFramework={uiFramework}
             bootstrapVersion={bootstrapVersion}
             leftTab={leftTab}
@@ -2237,7 +2249,7 @@ export default function App() {
 
         <main className="relative flex-1 flex flex-col min-w-0 overflow-hidden">
           <EditorToolbar
-            site={site && { page: site.document.page, finish: site.finish }}
+            site={site && { page: site.document.page, zip: site.document.zip, finish: site.finish }}
             canUndo={(site?.history ?? history).past.length > 0}
             canRedo={(site?.history ?? history).future.length > 0}
             onUndo={site?.undo ?? handleUndo}
@@ -2544,17 +2556,22 @@ export default function App() {
             onClose={() => setFigmaModalOpen(false)}
             onApplyFigmaImport={handleApplyFigmaImport}
           />
-          {webpageImportOpen && (
-            <WebpageImportModal
-              canvasOpen={Boolean(site)}
-              onOpenCanvas={session => {
+          {workspace.visible && (
+            <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-white">Otwieranie plików…</div>}>
+              <SiteWorkspace workspace={workspace} onOpenCanvas={() => {
                 setPreviewMode(false);
                 setShowCode(false);
                 setResponsivePreview(false);
                 setCommandPaletteOpen(false);
                 if (compactWorkspace) dismissDrawer();
-                else setRightSidebarCollapsed(false);
-                openSite(session);
+                else { setLeftSidebarCollapsed(false); setRightSidebarCollapsed(false); }
+              }} />
+            </Suspense>
+          )}
+          {webpageImportOpen && (
+            <WebpageImportModal
+              onImportSite={archive => {
+                if (workspace.replace(archive, true)) setWebpageImportOpen(false);
               }}
               onClose={() => setWebpageImportOpen(false)}
               onApplyImportedBlueprint={handleApplyImportedWebpage}

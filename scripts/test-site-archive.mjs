@@ -61,10 +61,10 @@ export async function testSiteArchive(page) {
   const addition = ';document.getElementById("go").addEventListener("click", async () => { const data = await fetch("./gallery.json"); document.querySelector("img").src = (await data.json()).src; })';
   await page.keyboard.insertText(addition);
   await workspace.getByTitle('demo/images/logo blue.svg').click();
-  await workspace.locator('input[type=file]').setInputFiles({
+  await workspace.locator('.zip-image input[type=file]').setInputFiles({
     name: 'new.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(icon(42)),
   });
-  await workspace.getByText('demo/images/logo blue.svg •').waitFor();
+  await workspace.getByTitle('demo/images/logo blue.svg').getByLabel('Zmieniono').waitFor();
   await test('zip-run').click();
   await preview.locator('body[data-inline=yes][data-msg=ready]').waitFor();
   assert.equal(await heading.evaluate(el => getComputedStyle(el).color), 'rgb(166, 35, 88)');

@@ -1,7 +1,7 @@
 import { parse, type DefaultTreeAdapterTypes as Html } from 'parse5';
 import type { EditorNode, NodesMap, NodeType } from '../types/editor';
 import { escapeHtmlAttr, escapeHtmlText } from './escaping';
-import { mediaType, readSource, sitePath, type SiteArchive } from './siteArchive';
+import { mediaType, readSource, relativePath, sitePath, type SiteArchive } from './siteArchive';
 import { sitePreview } from './sitePreview';
 
 const skip = new Set(['script', 'style', 'link', 'meta', 'base', 'template', 'noscript', 'title']);
@@ -43,6 +43,22 @@ function editableChildren(element: Html.Element): Html.Element[] {
 function attributes(node: EditorNode): Record<string, string | undefined> {
   return { ...node.htmlAttrs, class: node.props.className, src: node.props.src,
     placeholder: node.props.placeholder, hidden: node.hidden ? '' : undefined };
+}
+
+// Insert after the existing head styles, preserving the original markup,
+// even when a document omits its head or body tags.
+export function appendPageStyles(source: string, css: string) {
+  const doc = parse(source, { sourceCodeLocationInfo: true });
+  const html = doc.childNodes.find((n): n is Html.Element => n.nodeName === 'html');
+  const head = html?.childNodes.find((n): n is Html.Element => n.nodeName === 'head');
+  const offset = head?.sourceCodeLocation?.endTag?.startOffset
+    ?? head?.childNodes.at(-1)?.sourceCodeLocation?.endOffset
+    ?? head?.sourceCodeLocation?.startTag?.endOffset
+    ?? html?.sourceCodeLocation?.startTag?.endOffset
+    ?? doc.childNodes.find(n => n.nodeName === '#documentType')?.sourceCodeLocation?.endOffset ?? 0;
+  const block = `<style>\n${css.trim()}\n</style>`;
+  if (source.includes(block)) return source;
+  return source.slice(0, offset) + block + '\n' + source.slice(offset);
 }
 
 /** Keep original source spans, including the gaps between editable elements.
@@ -186,7 +202,9 @@ export function createSitePage(site: SiteArchive, page: string) {
       return start + inner + (implicit && start ? '</body>' : source.slice(span.endInner, span.end));
     }
     const root = spans.get('root')!;
-    return source.slice(0, root.start) + write('root') + source.slice(root.end);
+    const result = source.slice(0, root.start) + write('root') + source.slice(root.end);
+    const css = nodes.root.props.pageCss;
+    return css ? appendPageStyles(result, css) : result;
   }
 
   function renderArchive(nodes: NodesMap, mark: boolean) {
@@ -199,14 +217,10 @@ export function createSitePage(site: SiteArchive, page: string) {
     ?.childNodes.find((n): n is Html.Element => n.nodeName === 'base');
   const href = baseTag?.attrs.find(attr => attr.name === 'href')?.value;
   const base = href && sitePath(site, page, href) || page;
-  const images = Array.from(site.files.keys()).filter(path => mediaType(path).startsWith('image/')).map(path => {
-    const directory = base.split('/').slice(0, -1);
-    const parts = path.split('/');
-    while (directory.length && directory[0] === parts[0]) { directory.shift(); parts.shift(); }
-    return { path, src: '../'.repeat(directory.length) + parts.map(encodeURIComponent).join('/') };
-  });
+  const images = Array.from(site.files.keys()).filter(path => mediaType(path).startsWith('image/'))
+    .map(path => ({ path, src: relativePath(base, path) }));
   return {
-    page, initial, images,
+    page, initial, images, zip: /\.zip$/i.test(site.name),
     imageSource(src: string) {
       const file = sitePath(site, base, src);
       return images.find(image => image.path === file)?.src ?? '';

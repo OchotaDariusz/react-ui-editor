@@ -6,7 +6,7 @@ import { validatePageCss } from './pageSyntax';
 
 // Page CSS runs in an @scope rooted at the canvas layer. Only change selectors,
 // leaving class names, URLs, comments and quoted declaration values intact.
-function pageStyles(css: string) {
+export function pageStyles(css: string) {
   let result = '';
   let offset = 0;
   cssParser.parse(css).iterate({

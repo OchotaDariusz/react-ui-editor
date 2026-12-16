@@ -2187,7 +2187,7 @@ function SiteProperties({ site }: { site: SiteCanvas }) {
           </label>
         ))}
         {selected.type === 'Image' && site.document.images.length > 0 && (
-          <label className="text-xs font-semibold text-slate-700">Obraz z ZIP
+          <label className="text-xs font-semibold text-slate-700">{site.document.zip ? 'Obraz z ZIP' : 'Obraz z plików'}
             <select className="w-full mt-1 p-2 rounded border border-slate-200" value={site.document.imageSource(selected.props.src ?? '')}
               onChange={event => update('src', event.target.value, true)}>
               <option value="" disabled>Wybierz plik</option>
@@ -2195,7 +2195,7 @@ function SiteProperties({ site }: { site: SiteCanvas }) {
             </select>
           </label>
         )}
-        <ClassField selectedNode={selected} onUpdateNode={update} label="ZIP" />
+        <ClassField selectedNode={selected} onUpdateNode={update} label={site.document.zip ? 'ZIP' : 'HTML'} />
         <label className="text-xs font-semibold text-slate-700">Styl CSS elementu
           <textarea data-testid="zip-inspector-style" className="mt-1 p-2 w-full font-mono font-normal text-xs rounded border border-slate-200"
             rows={4} placeholder="color: #164673; padding: 12px;" value={selected.htmlAttrs?.style ?? ''}

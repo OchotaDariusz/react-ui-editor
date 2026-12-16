@@ -5,7 +5,7 @@ import { html } from '@codemirror/lang-html';
 import { css } from '@codemirror/lang-css';
 import { javascript } from '@codemirror/lang-javascript';
 
-const languages = { html, css, js: javascript };
+const languages = { html, css, js: javascript, text: () => [] };
 
 interface SourceEditorProps {
   value: string;

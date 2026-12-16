@@ -1,5 +1,4 @@
-import type { SiteCanvasOptions } from '../hooks/useSiteCanvas';
-import { lazy, Suspense, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,11 +11,10 @@ import {
 import type { NodesMap } from '../types/editor';
 import { readHtmlFile } from '../utils/htmlFileImport';
 import type { WebpageImportResult } from '../utils/webpageImporter';
-import type { SiteArchive } from '../utils/siteArchive';
+import { readSiteArchive, type SiteArchive } from '../utils/siteArchive';
 
-const SiteWorkspace = lazy(() => import('./SiteWorkspace'));
-
-interface WebpageImportModalProps extends SiteCanvasOptions {
+interface WebpageImportModalProps {
+  onImportSite: (site: SiteArchive) => void;
   onImportFile: (nodes: NodesMap) => void;
   onClose: () => void;
   onApplyImportedBlueprint: (
@@ -27,8 +25,7 @@ interface WebpageImportModalProps extends SiteCanvasOptions {
 
 export function WebpageImportModal({
   onImportFile,
-  canvasOpen,
-  onOpenCanvas,
+  onImportSite,
   onClose,
   onApplyImportedBlueprint,
 }: WebpageImportModalProps) {
@@ -39,7 +36,6 @@ export function WebpageImportModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [scanResult, setScanResult] = useState<WebpageImportResult | null>(null);
 
-  const [archive, setArchive] = useState<SiteArchive | null>(null);
   const [filePage, setFilePage] = useState<NodesMap | null>(null);
 
   const handleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -52,8 +48,7 @@ export function WebpageImportModal({
     setIsScanning(true);
     try {
       if (/\.zip$/i.test(file.name)) {
-        const { readSiteArchive } = await import('../utils/siteArchive');
-        setArchive(await readSiteArchive(file));
+        onImportSite(await readSiteArchive(file));
       } else {
         setFilePage(await readHtmlFile(file));
       }
@@ -106,12 +101,6 @@ export function WebpageImportModal({
       setIsScanning(false);
     }
   };
-
-  if (archive) return (
-    <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-white">Otwieranie ZIP…</div>}>
-      <SiteWorkspace archive={archive} onClose={onClose} canvasOpen={canvasOpen} onOpenCanvas={onOpenCanvas} />
-    </Suspense>
-  );
 
   return (
     <div
