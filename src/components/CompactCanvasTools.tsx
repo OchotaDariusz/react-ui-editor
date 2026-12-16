@@ -4,6 +4,7 @@ import type { LeftTab, NodesMap } from '../types/editor';
 import { layerDestinations, siblingMove, type MoveLayer } from '../utils/layerMoves';
 
 interface Props {
+  showTemplates?: boolean;
   nodes: NodesMap;
   selectedId: string;
   onMove: MoveLayer;
@@ -14,13 +15,13 @@ interface Props {
 const action = 'flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-slate-600 active:bg-blue-50 active:text-blue-700 disabled:opacity-40';
 const choice = 'inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-2 text-sm font-medium hover:border-blue-400 disabled:opacity-40';
 
-export function CompactCanvasTools({ nodes, selectedId, onMove, onBrowse, onInspect }: Props) {
+export function CompactCanvasTools({ showTemplates = true, nodes, selectedId, onMove, onBrowse, onInspect }: Props) {
   const [moving, setMoving] = useState(false);
   const selected = nodes[selectedId];
   return (
-    <nav aria-label="Editing tools" className="grid shrink-0 grid-cols-5 border-t border-slate-200 bg-white px-1 pt-1 pb-[max(4px,env(safe-area-inset-bottom))]">
+    <nav aria-label="Editing tools" className={`grid shrink-0 ${showTemplates ? 'grid-cols-5' : 'grid-cols-4'} border-t border-slate-200 bg-white px-1 pt-1 pb-[max(4px,env(safe-area-inset-bottom))]`}>
       <button className={action} onClick={() => onBrowse('library')}><Plus size={18} />Add</button>
-      <button className={action} onClick={() => onBrowse('templates')}><LayoutTemplate size={17} />Templates</button>
+      {showTemplates && <button className={action} onClick={() => onBrowse('templates')}><LayoutTemplate size={17} />Templates</button>}
       <button className={action} onClick={() => onBrowse('layers')}><Layers size={17} />Layers</button>
       <button className={action} disabled={!selected?.parentId} onClick={() => setMoving(true)} aria-haspopup="dialog"><ArrowUpDown size={17} />Move</button>
       <button className={action} onClick={onInspect}><SlidersHorizontal size={17} />Inspect</button>

@@ -1,0 +1,87 @@
+.workspace-explorer {
+  --we-line: #dce3ec;
+  --we-panel: #f7f9fc;
+  --we-bg: #fff;
+  --we-fg: #334155;
+  --we-muted: #61728a;
+  --we-accent: #1d50c4;
+  --we-active: #e4edff;
+  --we-hover: #edf2f8;
+  --we-danger: #ba243b;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--we-panel);
+  color: var(--we-fg);
+  font-size: 12px;
+}
+html.dark .workspace-explorer {
+  --we-line: #2b3a51;
+  --we-panel: #101a2c;
+  --we-bg: #152138;
+  --we-fg: #dce5f3;
+  --we-muted: #a4b5cb;
+  --we-accent: #a5baff;
+  --we-active: #203761;
+  --we-hover: #1c2a42;
+  --we-danger: #ff9aab;
+}
+.workspace-sidebar { flex: none; border-bottom: 1px solid var(--we-line, #94a3b833); }
+.workspace-sidebar .workspace-explorer { max-height: 36dvh; overflow: auto; }
+.workspace-sidebar .we-tree { max-height: 22dvh; }
+.workspace-explorer :is(.we-bar,.we-row,.we-root,.we-form > div) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.workspace-explorer .we-bar { padding: 5px 7px; border-bottom: 1px solid var(--we-line); }
+.workspace-explorer .we-root { padding: 2px 7px; }
+.workspace-explorer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  min-height: 27px;
+  min-width: 27px;
+  padding: 4px;
+  gap: 5px;
+  background: transparent;
+  color: var(--we-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.workspace-explorer button:focus-visible { outline: 2px solid var(--we-accent); outline-offset: -2px; }
+.workspace-explorer button svg, .workspace-explorer .we-row i { width: 15px; height: 15px; flex: none; }
+.workspace-explorer :is(.we-label,.we-root button:first-child,.we-entry) { flex: 1; justify-content: flex-start; min-width: 0; }
+.workspace-explorer .we-label { font-weight: 700; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
+.workspace-explorer .we-root button:first-child { font-weight: 650; color: var(--we-fg); }
+.workspace-explorer :is(span,label) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace-explorer .we-tree { min-height: 34px; padding: 0 7px 7px; overflow: auto; }
+.workspace-explorer .we-entry { color: inherit; gap: 6px; }
+.workspace-explorer .we-entry svg:first-child { color: var(--we-muted); }
+.workspace-explorer .we-entry .we-folder { color: #b07d18; }
+html.dark .workspace-explorer .we-entry .we-folder { color: #f4c664; }
+.workspace-explorer .we-file, .workspace-explorer b { color: var(--we-accent); }
+.workspace-explorer .we-row { border-radius: 5px; }
+.workspace-explorer .we-row:hover, .workspace-explorer button:hover:not(:disabled) { background: var(--we-hover); color: var(--we-fg); }
+.workspace-explorer .we-row:is([data-current=true],[data-menu=true]) { background: var(--we-active); color: var(--we-accent); }
+.workspace-explorer .we-menu { padding: 4px; background: var(--we-bg); border: 1px solid var(--we-line); border-radius: 6px; margin: 3px 0; }
+.workspace-explorer .we-menu button { width: 100%; justify-content: flex-start; white-space: normal; text-align: left; }
+.workspace-explorer .we-menu .we-delete, .workspace-explorer [role=alert] { color: var(--we-danger); }
+.workspace-explorer :is(.we-form,[role=alert],[role=status],small) { padding: 4px 10px 8px; overflow-wrap: anywhere; }
+.workspace-explorer .we-form label { display: block; font-size: 11px; color: var(--we-muted); margin-bottom: 3px; }
+.workspace-explorer .we-form input {
+  flex: 1; min-width: 0; color: var(--we-fg); background: var(--we-bg); border: 1px solid var(--we-line);
+  border-radius: 4px; padding: 5px 6px; font-size: 12px; outline-color: var(--we-accent);
+}
+.workspace-explorer .we-form small { padding: 0; color: var(--we-muted); }
+@media (pointer:coarse) {
+  .workspace-explorer button { min-height: 36px; }
+}
+.workspace-explorer .we-quick { display: flex; padding: 7px 10px 3px; gap: 7px; }
+.workspace-explorer .we-quick button {
+  flex: 1; background: var(--we-bg); color: var(--we-fg); font-weight: 550;
+  border: 1px solid var(--we-line); white-space: nowrap; font-size: 11px;
+}
+.workspace-explorer .we-quick button:first-child { color: var(--we-accent); background: var(--we-active); border-color: transparent; }

@@ -8,10 +8,14 @@ import {
   Replace,
   X,
 } from 'lucide-react';
+import type { NodesMap } from '../types/editor';
+import { readHtmlFile } from '../utils/htmlFileImport';
 import type { WebpageImportResult } from '../utils/webpageImporter';
+import { readSiteArchive, type SiteArchive } from '../utils/siteArchive';
 
 interface WebpageImportModalProps {
-  open: boolean;
+  onImportSite: (site: SiteArchive) => void;
+  onImportFile: (nodes: NodesMap) => void;
   onClose: () => void;
   onApplyImportedBlueprint: (
     result: WebpageImportResult,
@@ -20,7 +24,8 @@ interface WebpageImportModalProps {
 }
 
 export function WebpageImportModal({
-  open,
+  onImportFile,
+  onImportSite,
   onClose,
   onApplyImportedBlueprint,
 }: WebpageImportModalProps) {
@@ -31,10 +36,32 @@ export function WebpageImportModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [scanResult, setScanResult] = useState<WebpageImportResult | null>(null);
 
-  if (!open) return null;
+  const [filePage, setFilePage] = useState<NodesMap | null>(null);
+
+  const handleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    event.target.value = '';
+    setFilePage(null);
+    setScanResult(null);
+    setErrorMsg('');
+    setIsScanning(true);
+    try {
+      if (/\.zip$/i.test(file.name)) {
+        onImportSite(await readSiteArchive(file));
+      } else {
+        setFilePage(await readHtmlFile(file));
+      }
+    } catch (reason) {
+      setErrorMsg(reason instanceof Error ? reason.message : 'Nie udało się odczytać pliku.');
+    } finally {
+      setIsScanning(false);
+    }
+  };
 
   const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isScanning) return;
     if (showRawHtmlMode && !htmlFallback.trim()) {
       setErrorMsg('Wklej kod HTML do zeskanowania.');
       return;
@@ -98,10 +125,10 @@ export function WebpageImportModal({
                 id="webpage-import-title"
                 className="text-sm font-bold text-slate-900 truncate"
               >
-                Import Webpage (Skanuj URL i odtwórz UI)
+                Importuj HTML, ZIP lub URL
               </h2>
               <p className="text-[11px] text-slate-500 truncate">
-                Skanuje strukturę HTML strony; brakujące loga, media i skrypty zastępuje opisowym placeholderem.
+                Otwórz plik lokalny lub odtwórz układ strony z adresu URL.
               </p>
             </div>
           </div>
@@ -116,7 +143,47 @@ export function WebpageImportModal({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4">
-          <form onSubmit={handleScan} className="space-y-3">
+          <section className="space-y-2 rounded-xl border border-blue-200 bg-blue-50 p-4">
+            <label htmlFor="zip-file" className="block text-xs font-semibold text-slate-800">
+              Strona w ZIP (do 64 MB po rozpakowaniu)
+            </label>
+            <input id="zip-file" data-testid="zip-file-input" type="file" accept=".zip,application/zip"
+              disabled={isScanning} onChange={handleFile}
+              className="w-full rounded-lg text-xs file:mr-3 file:cursor-pointer file:rounded-lg file:bg-blue-600 file:px-3 file:py-2 file:text-white" />
+            <p className="text-xs text-slate-600">
+              Edytuj kod i obrazy lub otwórz stronę na płótnie. Bieżący projekt pozostanie bez zmian.
+              Pobierz ZIP z oryginalnym układem folderów.
+            </p>
+          </section>
+          <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <label htmlFor="html-file" className="block text-xs font-semibold text-slate-800">
+              Plik HTML (.html, .htm, do 5 MB)
+            </label>
+            <input id="html-file" data-testid="html-file-input" type="file" accept=".html,.htm,text/html"
+              disabled={isScanning} onChange={handleFile}
+              className="w-full rounded-lg text-xs file:mr-3 file:cursor-pointer file:rounded-lg file:bg-blue-600 file:px-3 file:py-2 file:text-white" />
+            <p className="text-xs text-slate-600">
+              Import lokalny zachowuje treść i osadzony CSS. Pomija skrypty i zewnętrzne arkusze stylów.
+              Pliki powiązane lokalnie trzeba dodać osobno.
+            </p>
+            {filePage && (
+              <div className="space-y-2">
+                <p className="break-words text-xs font-semibold text-slate-800">
+                  {filePage.root.name} · Warstwy: {Object.keys(filePage).length}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                    data-testid="html-file-apply" onClick={() => { onImportFile(filePage); onClose(); }}>
+                    Zastąp płótno i edytuj HTML
+                  </button>
+                  <button type="button" className="px-3 text-xs text-slate-700" onClick={() => setFilePage(null)}>
+                    Anuluj
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+          {!filePage && <form onSubmit={handleScan} className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="webpage-import-url-input"
@@ -176,7 +243,7 @@ export function WebpageImportModal({
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             )}
-          </form>
+          </form>}
 
           {errorMsg && (
             <div

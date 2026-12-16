@@ -81,7 +81,7 @@ function findGapTarget(container: HTMLElement, point: Point) {
   let nearest: HTMLElement | null = null;
   let distance = 24;
   for (const child of container.children) {
-    if (!(child instanceof HTMLElement) || !child.dataset.nodeId) continue;
+    if (!(child instanceof container.ownerDocument.defaultView!.HTMLElement) || !child.dataset.nodeId) continue;
     const gap = gapDistance(point, child.getBoundingClientRect(), axis.horizontal);
     if (gap < distance) {
       nearest = child;
@@ -99,7 +99,11 @@ export function resolveCanvasDrop(
   dragId?: string
 ): DropTarget | null {
   if (!viewport || !point) return null;
-  const hit = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>('[data-node-id]');
+  const doc = viewport.ownerDocument;
+  const element = doc.elementFromPoint(point.x, point.y);
+  // A page's own body can be shorter than the iframe, or have a margin.
+  const hit = element === doc.documentElement && viewport === doc.body
+    ? viewport : element?.closest<HTMLElement>('[data-node-id]');
   if (!hit || !viewport.contains(hit)) return null;
 
   const targetFor = (element: HTMLElement): DropTarget | null => {

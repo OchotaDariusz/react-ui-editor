@@ -17,6 +17,7 @@ const ALLOWED_SAVE_EXTENSIONS = new Set([
 ]);
 
 const ALLOWED_MENU_ACTIONS = new Set([
+  'new-project',
   'open-projects',
   'open-project-file',
   'save-project',
@@ -141,6 +142,11 @@ function createApplicationMenu() {
     {
       label: 'File',
       submenu: [
+        {
+          label: 'New Project…',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => sendMenuAction('new-project'),
+        },
         {
           label: 'Projects Library…',
           accelerator: 'CmdOrCtrl+Shift+P',

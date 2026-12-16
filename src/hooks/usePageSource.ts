@@ -83,8 +83,12 @@ export function usePageSource(
   return {
     open,
     setOpen,
+    hasDraft: Boolean(state.html || state.css),
     flush,
-    resetPage: useCallback(() => setState({}), []),
+    resetPage: useCallback(() => {
+      setState({});
+      setLanguage('html');
+    }, []),
     panel: {
       language,
       value,

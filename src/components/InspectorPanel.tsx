@@ -1,3 +1,4 @@
+import type { SiteCanvas } from '../hooks/useSiteCanvas';
 import { useEffect, useState } from 'react';
 import {
   AlignCenter,
@@ -102,6 +103,7 @@ import {
 } from '../utils/elementMetadata';
 
 interface InspectorPanelProps {
+  site?: SiteCanvas;
   selectedId: string;
   selectedIds: string[];
   selectedNode: EditorNode | undefined;
@@ -332,6 +334,7 @@ const KEYFRAME_ANIMATION_OPTIONS = [
 ] as const;
 
 export function InspectorPanel({
+  site,
   selectedId,
   selectedIds,
   selectedNode,
@@ -513,7 +516,7 @@ export function InspectorPanel({
           ) : (
             selectedNode && (
               <span className="text-xs text-slate-500 font-mono truncate">
-                {selectedNode.type}
+                {site && selectedNode.props.htmlTag ? `<${selectedNode.props.htmlTag}>` : selectedNode.type}
               </span>
             )
           )}
@@ -532,6 +535,7 @@ export function InspectorPanel({
         )}
       </div>
 
+      {site ? <SiteProperties site={site} /> : <>
       <div
         role="tablist"
         aria-label="Tryb inspektora"
@@ -672,64 +676,8 @@ export function InspectorPanel({
             </div>
           )}
 
-          {!isMultiSelect &&
-            selectedNode &&
-            ['Heading', 'Text', 'Button', 'Badge'].includes(
-              selectedNode.type
-            ) && (
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="inspector-node-content"
-                  className="block text-[11px] font-bold text-slate-500 tracking-wide"
-                >
-                  Treść
-                </label>
-                <textarea
-                  id="inspector-node-content"
-                  rows={2}
-                  value={selectedNode.content || ''}
-                  onChange={(e) => onUpdateNode('content', e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white resize-none"
-                />
-              </div>
-            )}
-
-          {!isMultiSelect && selectedNode?.type === 'Input' && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="inspector-node-placeholder"
-                className="block text-[11px] font-bold text-slate-500 tracking-wide"
-              >
-                Placeholder
-              </label>
-              <input
-                id="inspector-node-placeholder"
-                type="text"
-                value={selectedNode.props.placeholder || ''}
-                onChange={(e) =>
-                  onUpdateNode('placeholder', e.target.value, true)
-                }
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
-              />
-            </div>
-          )}
-
-          {!isMultiSelect && selectedNode?.type === 'Image' && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="inspector-node-src"
-                className="block text-[11px] font-bold text-slate-500 tracking-wide"
-              >
-                Adres URL obrazu
-              </label>
-              <input
-                id="inspector-node-src"
-                type="text"
-                value={selectedNode.props.src || ''}
-                onChange={(e) => onUpdateNode('src', e.target.value, true)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
-              />
-            </div>
+          {!isMultiSelect && selectedNode && (
+            <ContentFields selectedNode={selectedNode} onUpdateNode={onUpdateNode} />
           )}
 
           {!isMultiSelect && selectedNode && (
@@ -1449,21 +1397,8 @@ export function InspectorPanel({
                 </div>
               </form>
             ) : (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="inspector-node-classname"
-                className="block text-[11px] font-bold text-slate-500 tracking-wide"
-              >
-                Klasy CSS · {UI_FRAMEWORK_PROFILES[uiFramework].shortLabel}
-              </label>
-              <textarea
-                id="inspector-node-classname"
-                value={selectedNode?.props.className || ''}
-                onChange={(e) => onUpdateNode('className', e.target.value, true)}
-                className="w-full h-28 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white resize-none"
-                placeholder="np. section-title"
-              />
-            </div>
+            <ClassField selectedNode={selectedNode} onUpdateNode={onUpdateNode}
+              label={UI_FRAMEWORK_PROFILES[uiFramework].shortLabel} />
           )}
 
           {usesUtilities && <>
@@ -2140,6 +2075,141 @@ export function InspectorPanel({
           Zaznacz element na płótnie lub w drzewie warstw.
         </div>
       )}
+      </>}
     </aside>
+  );
+}
+
+type FieldProps = Pick<InspectorPanelProps, 'selectedNode' | 'onUpdateNode'>;
+
+function ContentFields({ selectedNode, onUpdateNode, site = false }: FieldProps & { site?: boolean }) {
+  if (!selectedNode) return null;
+  const hasText = site ? selectedNode.content !== undefined
+    : ['Heading', 'Text', 'Button', 'Badge'].includes(selectedNode.type);
+  return (
+    <>
+      {hasText && (
+        <div className="space-y-1.5">
+          <label
+            htmlFor="inspector-node-content"
+            className="block text-[11px] font-bold text-slate-500 tracking-wide"
+          >
+            Treść
+          </label>
+          <textarea
+            id="inspector-node-content"
+            rows={2}
+            value={selectedNode.content || ''}
+            onChange={(e) => onUpdateNode('content', e.target.value)}
+            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white resize-none"
+          />
+        </div>
+      )}
+
+      {selectedNode.type === 'Input' && (
+        <div className="space-y-1.5">
+          <label
+            htmlFor="inspector-node-placeholder"
+            className="block text-[11px] font-bold text-slate-500 tracking-wide"
+          >
+            Placeholder
+          </label>
+          <input
+            id="inspector-node-placeholder"
+            type="text"
+            value={selectedNode.props.placeholder || ''}
+            onChange={(e) =>
+              onUpdateNode('placeholder', e.target.value, true)
+            }
+            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+          />
+        </div>
+      )}
+
+      {selectedNode.type === 'Image' && (
+        <div className="space-y-1.5">
+          <label
+            htmlFor="inspector-node-src"
+            className="block text-[11px] font-bold text-slate-500 tracking-wide"
+          >
+            Adres URL obrazu
+          </label>
+          <input
+            id="inspector-node-src"
+            type="text"
+            value={selectedNode.props.src || ''}
+            onChange={(e) => onUpdateNode('src', e.target.value, true)}
+            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+function ClassField({ selectedNode, onUpdateNode, label }: FieldProps & { label: string }) {
+  return (
+    <div className="space-y-1.5">
+      <label
+        htmlFor="inspector-node-classname"
+        className="block text-[11px] font-bold text-slate-500 tracking-wide"
+      >
+        Klasy CSS · {label}
+      </label>
+      <textarea
+        id="inspector-node-classname"
+        value={selectedNode?.props.className || ''}
+        onChange={(e) => onUpdateNode('className', e.target.value, true)}
+        className="w-full h-28 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white resize-none"
+        placeholder="np. section-title"
+      />
+    </div>
+  );
+}
+
+function SiteProperties({ site }: { site: SiteCanvas }) {
+  const { selected, update, attribute, locked } = site;
+  const fields = ['id', 'title', 'aria-label'];
+  if (selected.type === 'Image') fields.push('alt', 'srcset', 'sizes');
+  if (selected.type === 'Input') fields.push('name', 'value');
+  if (selected.props.htmlTag === 'a') fields.push('href', 'target');
+  return (
+    <div className="p-4 overflow-auto">
+      <fieldset disabled={locked} className="flex flex-col gap-4 min-w-0">
+        <p className="text-xs text-slate-600">
+          {locked ? 'Odblokuj warstwę, aby ją edytować.' : 'Przeciągnij elementy na płótnie lub w warstwach. Skrypty są wyłączone podczas edycji.'}
+        </p>
+        <ContentFields site selectedNode={selected} onUpdateNode={update} />
+        {Object.keys(selected.props).filter(key => key.startsWith('zipText')).map((key, index) => (
+          <label key={key} className="text-xs font-semibold text-slate-700">Treść · {index + 2}
+            <textarea rows={2} className="mt-1 p-2 w-full text-xs font-normal rounded border border-slate-200"
+              value={selected.props[key]} onChange={event => update(key, event.target.value, true)} />
+          </label>
+        ))}
+        {selected.type === 'Image' && site.document.images.length > 0 && (
+          <label className="text-xs font-semibold text-slate-700">{site.document.zip ? 'Obraz z ZIP' : 'Obraz z plików'}
+            <select className="w-full mt-1 p-2 rounded border border-slate-200" value={site.document.imageSource(selected.props.src ?? '')}
+              onChange={event => update('src', event.target.value, true)}>
+              <option value="" disabled>Wybierz plik</option>
+              {site.document.images.map(({ path, src }) => <option key={path} value={src}>{path}</option>)}
+            </select>
+          </label>
+        )}
+        <ClassField selectedNode={selected} onUpdateNode={update} label={site.document.zip ? 'ZIP' : 'HTML'} />
+        <label className="text-xs font-semibold text-slate-700">Styl CSS elementu
+          <textarea data-testid="zip-inspector-style" className="mt-1 p-2 w-full font-mono font-normal text-xs rounded border border-slate-200"
+            rows={4} placeholder="color: #164673; padding: 12px;" value={selected.htmlAttrs?.style ?? ''}
+            onChange={event => attribute('style', event.target.value)} />
+        </label>
+        {fields.map(name => <label key={name} className="text-xs font-semibold text-slate-700">{name}
+          <input className="w-full mt-1 p-2 text-xs font-mono font-normal rounded border border-slate-200"
+            value={selected.htmlAttrs?.[name] ?? ''} onChange={event => attribute(name, event.target.value)} />
+        </label>)}
+        {site.id !== 'root' && <div className="flex gap-2 text-xs">
+          <button type="button" className="rounded bg-blue-50 text-blue-700 p-2" onClick={site.duplicate}>Duplikuj</button>
+          <button type="button" className="rounded bg-red-50 text-red-700 p-2" onClick={site.remove}>Usuń element</button>
+        </div>}
+      </fieldset>
+    </div>
   );
 }

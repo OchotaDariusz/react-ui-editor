@@ -17,6 +17,7 @@ export const ELECTRON_ALLOWED_EXTENSIONS = [
 ] as const;
 
 export const ELECTRON_MENU_ACTIONS: readonly ElectronMenuAction[] = [
+  'new-project',
   'open-projects',
   'open-project-file',
   'save-project',

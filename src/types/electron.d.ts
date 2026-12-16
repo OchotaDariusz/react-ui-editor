@@ -1,4 +1,5 @@
 export type ElectronMenuAction =
+  | 'new-project'
   | 'open-projects'
   | 'open-project-file'
   | 'save-project'

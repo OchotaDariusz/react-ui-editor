@@ -268,6 +268,13 @@ export const STATIC_COMMAND_ITEMS: readonly CommandPaletteItem[] = [
     keywords: ['export', 'svg', 'vector', 'wektor'],
   },
   {
+    id: 'cmd:new-project',
+    title: 'Nowy projekt',
+    subtitle: 'Wybierz framework UI i zacznij od pustego płótna',
+    category: 'project',
+    keywords: ['new', 'create', 'project', 'projekt', 'utwórz', 'framework'],
+  },
+  {
     id: 'cmd:open-projects',
     title: 'Otwórz Bibliotekę Projektów',
     subtitle: 'Zarządzaj zapisanymi wersjami projektów lub wczytaj plik JSON',
@@ -276,10 +283,10 @@ export const STATIC_COMMAND_ITEMS: readonly CommandPaletteItem[] = [
   },
   {
     id: 'cmd:open-webpage-import',
-    title: 'Importuj stronę z adresu URL lub kodu HTML',
+    title: 'Importuj HTML, ZIP lub stronę z URL',
     subtitle: 'Przekształć istniejącą stronę internetową w edytowalne drzewo warstw',
     category: 'project',
-    keywords: ['import', 'url', 'html', 'strona', 'skanuj'],
+    keywords: ['import', 'url', 'html', 'zip', 'plik', 'file', 'strona', 'skanuj'],
   },
 ] as const;
 

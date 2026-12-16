@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
   BoxSelect, Check, ChevronDown, Code, Columns3, Command, Copy, Edit3, Eye,
-  EyeOff, Figma, FileCode2, FileDown, FileImage, FileText, FolderOpen, Globe,
+  EyeOff, Figma, FileCode2, FileDown, FileImage, FilePlus2, FileText, FolderOpen, Globe,
   ListChecks, Monitor, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
   PanelRightClose, PanelRightOpen, Redo2, RotateCcw, Ruler, Save, Search,
   Settings2, Smartphone, Sun, Tablet, Undo2, X, ZoomIn, ZoomOut,
@@ -16,6 +16,7 @@ import { ZOOM_LEVELS } from '../utils/editorLogic';
 import { searchNodesByName } from '../utils/layerSearch';
 
 interface EditorToolbarProps {
+  site?: { page: string; zip: boolean; finish: (mode: 'apply' | 'download' | 'cancel') => void };
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -62,6 +63,7 @@ interface EditorToolbarProps {
   onToggleThemeMode: () => void;
   activeProjectName: string | null;
   projectSavedFlash: boolean;
+  onNewProject: () => void;
   onOpenProjectsModal: () => void;
   onQuickSaveProject: () => void;
   targetFramework: TargetFramework;
@@ -143,6 +145,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
+      if (props.site) return;
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         triggerRef.current = document.activeElement as HTMLElement | null;
@@ -163,7 +166,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
       document.removeEventListener('keydown', handleKey);
       document.removeEventListener('pointerdown', handlePointer);
     };
-  }, [popover]);
+  }, [popover, props.site]);
 
   const runAction = (action: () => void) => { setPopover(null); action(); };
   const enterEdit = () => {
@@ -184,14 +187,27 @@ export function EditorToolbar(props: EditorToolbarProps) {
 
   return (
     <header ref={toolbarRef} className="studio-toolbar" aria-label="Narzędzia edytora">
-      <div className="studio-toolbar-primary">
+      {props.site ? (
+        <div className="studio-toolbar-primary flex-wrap">
+          <div className="studio-project-copy"><span className="studio-eyebrow">{props.site.zip ? 'ZIP' : 'Pliki'} · Płótno</span>
+            <strong title={props.site.page}>{props.site.page}</strong>
+          </div>
+          <div className="studio-primary-actions">
+            <button type="button" className="studio-tool" onClick={() => props.site?.finish('cancel')}>Anuluj</button>
+            <button type="button" data-testid="zip-canvas-apply" className="studio-tool is-active"
+              onClick={() => props.site?.finish('apply')}>{props.site.zip ? 'Zastosuj w ZIP' : 'Zastosuj w pliku'}</button>
+            <button type="button" className="studio-export-button" data-testid="zip-canvas-download"
+              onClick={() => props.site?.finish('download')}><FileDown size={15} />Pobierz ZIP</button>
+          </div>
+        </div>
+      ) : <div className="studio-toolbar-primary">
         <div className="studio-project-group">
           <button type="button" data-testid="projects-library-btn" className="studio-project-button"
             onClick={onOpenProjectsModal} title="Projekty — Zapisz lub otwórz" aria-label="Projekty (Zapisz lub otwórz)">
             <span className="studio-project-icon"><FolderOpen size={17} aria-hidden="true" /></span>
             <span className="studio-project-copy">
               <span className="studio-eyebrow">React UI Studio</span>
-              <strong>{activeProjectName || 'Nowy projekt'}</strong>
+              <strong>{activeProjectName || 'Projekt bez nazwy'}</strong>
             </span>
           </button>
           <ToolButton icon={MoreHorizontal} label="Operacje projektu" data-studio-trigger
@@ -223,7 +239,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
             <FileDown size={15} aria-hidden="true" /><span>Eksport</span><ChevronDown size={13} aria-hidden="true" />
           </button>
         </div>
-      </div>
+      </div>}
 
       <div className="studio-toolbar-secondary">
         <div className="studio-tool-group" role="group" aria-label="Edycja i historia">
@@ -233,6 +249,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
           <ToolButton icon={Undo2} label="Cofnij (Ctrl+Z)" disabled={!canUndo} onClick={onUndo} />
           <ToolButton icon={Redo2} label="Ponów (Ctrl+Y)" disabled={!canRedo} onClick={onRedo} />
           <span className="studio-toolbar-divider" />
+          {!props.site && <>
           <ToolButton icon={Search} label="Szukaj komponentu w warstwach (Ctrl+K)" data-testid="global-search-btn"
             data-studio-trigger aria-expanded={popover === 'search'} aria-controls="studio-layer-search"
             active={popover === 'search' || !!layerSearchQuery.trim()} onClick={() => togglePopover('search')} />
@@ -240,6 +257,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
             disabled={!editing} onClick={onToggleMultiSelect}>
             {multiSelectCount > 1 && <span className="studio-selection-count">{multiSelectCount}</span>}
           </ToolButton>
+          </>}
         </div>
 
         <div className="studio-tool-group studio-canvas-tools">
@@ -248,8 +266,8 @@ export function EditorToolbar(props: EditorToolbarProps) {
               <ToolButton key={id} icon={icon} label={label} active={!responsivePreview && !showCode && viewport === id}
                 onClick={() => onChangeViewport(id)} />
             ))}
-            <ToolButton icon={Columns3} label="Podgląd responsywny" data-testid="responsive-preview-btn"
-              active={responsivePreview && !showCode} onClick={onToggleResponsivePreview} />
+            {!props.site && <ToolButton icon={Columns3} label="Podgląd responsywny" data-testid="responsive-preview-btn"
+              active={responsivePreview && !showCode} onClick={onToggleResponsivePreview} />}
           </div>
           <span className="studio-toolbar-divider" />
           <div className="studio-tool-group studio-zoom-tools" role="group" aria-label="Powiększenie płótna">
@@ -263,11 +281,11 @@ export function EditorToolbar(props: EditorToolbarProps) {
         </div>
 
         <div className="studio-tool-group">
-          <ToolButton icon={Settings2} label="Ustawienia płótna i frameworka" data-studio-trigger data-testid="framework-settings"
+          {!props.site && <ToolButton icon={Settings2} label="Ustawienia płótna i frameworka" data-studio-trigger data-testid="framework-settings"
             aria-expanded={popover === 'settings'} aria-controls="studio-settings" active={popover === 'settings'}
             onClick={() => togglePopover('settings')}><span className="studio-framework-name">{UI_FRAMEWORK_PROFILES[uiFramework].shortLabel}</span>
               <span className="studio-framework-initials">{UI_FRAMEWORK_PROFILES[uiFramework].badge}</span>
-              <ChevronDown size={12} /></ToolButton>
+              <ChevronDown size={12} /></ToolButton>}
           <ToolButton icon={rightSidebarCollapsed ? PanelRightOpen : PanelRightClose}
             label={rightSidebarCollapsed ? 'Pokaż Inspektor' : 'Ukryj Inspektor'} data-testid="toggle-right-sidebar-btn"
             aria-expanded={!rightSidebarCollapsed} onClick={onToggleRightSidebar} />
@@ -277,8 +295,9 @@ export function EditorToolbar(props: EditorToolbarProps) {
       {popover === 'file' && (
         <div id="studio-file-menu" data-studio-popover className="studio-popover studio-file-popover" role="dialog" aria-label="Operacje projektu">
           <p className="studio-popover-heading">Projekt</p>
+          <button type="button" className="studio-menu-item" data-testid="new-project-btn" onClick={() => runAction(props.onNewProject)}><FilePlus2 size={16} />Nowy projekt</button>
           <button type="button" className="studio-menu-item" onClick={() => runAction(onOpenProjectsModal)}><FolderOpen size={16} />Biblioteka projektów</button>
-          <button type="button" className="studio-menu-item" data-testid="open-webpage-import-btn" onClick={() => runAction(onOpenWebpageImport)}><Globe size={16} />Importuj stronę z URL</button>
+          <button type="button" className="studio-menu-item" data-testid="open-webpage-import-btn" onClick={() => runAction(onOpenWebpageImport)}><Globe size={16} />Importuj HTML, ZIP lub URL</button>
           <button type="button" className="studio-menu-item" data-testid="open-figma-modal-btn" onClick={() => runAction(() => onOpenFigmaModal('import'))}><Figma size={16} />Import / Eksport Figma</button>
           <button type="button" className="studio-menu-item" onClick={onCopyTreeJson}>{copiedJson ? <Check size={16} /> : <Copy size={16} />}{copiedJson ? 'Skopiowano JSON' : 'Kopiuj JSON drzewa'}</button>
           <div className="studio-menu-divider" />
@@ -317,7 +336,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
             ] as const).map(([id, label]) => (
               <button type="button" key={id} className="studio-tool" aria-pressed={uiFramework === id}
                 data-testid={`ui-framework-option-${id}`} onClick={() => runAction(() => onChangeUiFramework(id))}>
-                <span className="studio-system-mark" aria-hidden="true">{UI_FRAMEWORK_PROFILES[id].badge}</span>
+                <span className="studio-system-mark" data-framework={id} aria-hidden="true">{UI_FRAMEWORK_PROFILES[id].badge}</span>
                 {label}
                 {uiFramework === id && <Check size={13} className="ml-auto" />}
               </button>
