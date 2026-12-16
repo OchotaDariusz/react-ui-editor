@@ -278,7 +278,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
         <div id="studio-file-menu" data-studio-popover className="studio-popover studio-file-popover" role="dialog" aria-label="Operacje projektu">
           <p className="studio-popover-heading">Projekt</p>
           <button type="button" className="studio-menu-item" onClick={() => runAction(onOpenProjectsModal)}><FolderOpen size={16} />Biblioteka projektów</button>
-          <button type="button" className="studio-menu-item" data-testid="open-webpage-import-btn" onClick={() => runAction(onOpenWebpageImport)}><Globe size={16} />Importuj HTML lub URL</button>
+          <button type="button" className="studio-menu-item" data-testid="open-webpage-import-btn" onClick={() => runAction(onOpenWebpageImport)}><Globe size={16} />Importuj HTML, ZIP lub URL</button>
           <button type="button" className="studio-menu-item" data-testid="open-figma-modal-btn" onClick={() => runAction(() => onOpenFigmaModal('import'))}><Figma size={16} />Import / Eksport Figma</button>
           <button type="button" className="studio-menu-item" onClick={onCopyTreeJson}>{copiedJson ? <Check size={16} /> : <Copy size={16} />}{copiedJson ? 'Skopiowano JSON' : 'Kopiuj JSON drzewa'}</button>
           <div className="studio-menu-divider" />

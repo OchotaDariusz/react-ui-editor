@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,6 +11,9 @@ import {
 import type { NodesMap } from '../types/editor';
 import { readHtmlFile } from '../utils/htmlFileImport';
 import type { WebpageImportResult } from '../utils/webpageImporter';
+import type { SiteArchive } from '../utils/siteArchive';
+
+const SiteWorkspace = lazy(() => import('./SiteWorkspace'));
 
 interface WebpageImportModalProps {
   onImportFile: (nodes: NodesMap) => void;
@@ -33,6 +36,7 @@ export function WebpageImportModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [scanResult, setScanResult] = useState<WebpageImportResult | null>(null);
 
+  const [archive, setArchive] = useState<SiteArchive | null>(null);
   const [filePage, setFilePage] = useState<NodesMap | null>(null);
 
   const handleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -44,9 +48,14 @@ export function WebpageImportModal({
     setErrorMsg('');
     setIsScanning(true);
     try {
-      setFilePage(await readHtmlFile(file));
+      if (/\.zip$/i.test(file.name)) {
+        const { readSiteArchive } = await import('../utils/siteArchive');
+        setArchive(await readSiteArchive(file));
+      } else {
+        setFilePage(await readHtmlFile(file));
+      }
     } catch (reason) {
-      setErrorMsg(reason instanceof Error ? reason.message : 'Nie udało się odczytać pliku HTML.');
+      setErrorMsg(reason instanceof Error ? reason.message : 'Nie udało się odczytać pliku.');
     } finally {
       setIsScanning(false);
     }
@@ -95,6 +104,12 @@ export function WebpageImportModal({
     }
   };
 
+  if (archive) return (
+    <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-white">Otwieranie ZIP…</div>}>
+      <SiteWorkspace archive={archive} onClose={onClose} />
+    </Suspense>
+  );
+
   return (
     <div
       data-testid="webpage-import-modal"
@@ -118,10 +133,10 @@ export function WebpageImportModal({
                 id="webpage-import-title"
                 className="text-sm font-bold text-slate-900 truncate"
               >
-                Importuj HTML lub URL
+                Importuj HTML, ZIP lub URL
               </h2>
               <p className="text-[11px] text-slate-500 truncate">
-                Otwórz lokalny plik HTML lub odtwórz układ strony z adresu URL.
+                Otwórz plik lokalny lub odtwórz układ strony z adresu URL.
               </p>
             </div>
           </div>
@@ -136,6 +151,18 @@ export function WebpageImportModal({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4">
+          <section className="space-y-2 rounded-xl border border-blue-200 bg-blue-50 p-4">
+            <label htmlFor="zip-file" className="block text-xs font-semibold text-slate-800">
+              Strona w ZIP (do 64 MB po rozpakowaniu)
+            </label>
+            <input id="zip-file" data-testid="zip-file-input" type="file" accept=".zip,application/zip"
+              disabled={isScanning} onChange={handleFile}
+              className="w-full rounded-lg text-xs file:mr-3 file:cursor-pointer file:rounded-lg file:bg-blue-600 file:px-3 file:py-2 file:text-white" />
+            <p className="text-xs text-slate-600">
+              Edytuj HTML, CSS, JS i obrazy w osobnym oknie bez zmiany płótna.
+              Pobierz ZIP z oryginalnym układem folderów.
+            </p>
+          </section>
           <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <label htmlFor="html-file" className="block text-xs font-semibold text-slate-800">
               Plik HTML (.html, .htm, do 5 MB)
