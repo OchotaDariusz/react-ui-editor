@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
   BoxSelect, Check, ChevronDown, Code, Columns3, Command, Copy, Edit3, Eye,
-  EyeOff, Figma, FileCode2, FileDown, FileImage, FileText, FolderOpen, Globe,
+  EyeOff, Figma, FileCode2, FileDown, FileImage, FilePlus2, FileText, FolderOpen, Globe,
   ListChecks, Monitor, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
   PanelRightClose, PanelRightOpen, Redo2, RotateCcw, Ruler, Save, Search,
   Settings2, Smartphone, Sun, Tablet, Undo2, X, ZoomIn, ZoomOut,
@@ -63,6 +63,7 @@ interface EditorToolbarProps {
   onToggleThemeMode: () => void;
   activeProjectName: string | null;
   projectSavedFlash: boolean;
+  onNewProject: () => void;
   onOpenProjectsModal: () => void;
   onQuickSaveProject: () => void;
   targetFramework: TargetFramework;
@@ -206,7 +207,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
             <span className="studio-project-icon"><FolderOpen size={17} aria-hidden="true" /></span>
             <span className="studio-project-copy">
               <span className="studio-eyebrow">React UI Studio</span>
-              <strong>{activeProjectName || 'Nowy projekt'}</strong>
+              <strong>{activeProjectName || 'Projekt bez nazwy'}</strong>
             </span>
           </button>
           <ToolButton icon={MoreHorizontal} label="Operacje projektu" data-studio-trigger
@@ -294,6 +295,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
       {popover === 'file' && (
         <div id="studio-file-menu" data-studio-popover className="studio-popover studio-file-popover" role="dialog" aria-label="Operacje projektu">
           <p className="studio-popover-heading">Projekt</p>
+          <button type="button" className="studio-menu-item" data-testid="new-project-btn" onClick={() => runAction(props.onNewProject)}><FilePlus2 size={16} />Nowy projekt</button>
           <button type="button" className="studio-menu-item" onClick={() => runAction(onOpenProjectsModal)}><FolderOpen size={16} />Biblioteka projektów</button>
           <button type="button" className="studio-menu-item" data-testid="open-webpage-import-btn" onClick={() => runAction(onOpenWebpageImport)}><Globe size={16} />Importuj HTML, ZIP lub URL</button>
           <button type="button" className="studio-menu-item" data-testid="open-figma-modal-btn" onClick={() => runAction(() => onOpenFigmaModal('import'))}><Figma size={16} />Import / Eksport Figma</button>
@@ -334,7 +336,7 @@ export function EditorToolbar(props: EditorToolbarProps) {
             ] as const).map(([id, label]) => (
               <button type="button" key={id} className="studio-tool" aria-pressed={uiFramework === id}
                 data-testid={`ui-framework-option-${id}`} onClick={() => runAction(() => onChangeUiFramework(id))}>
-                <span className="studio-system-mark" aria-hidden="true">{UI_FRAMEWORK_PROFILES[id].badge}</span>
+                <span className="studio-system-mark" data-framework={id} aria-hidden="true">{UI_FRAMEWORK_PROFILES[id].badge}</span>
                 {label}
                 {uiFramework === id && <Check size={13} className="ml-auto" />}
               </button>

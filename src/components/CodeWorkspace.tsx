@@ -16,6 +16,7 @@ interface WorkspaceProps {
   selectedId: string;
   open: boolean;
   onClose: () => void;
+  onDraftChange: (hasDraft: boolean) => void;
   onApply: (id: string, draft: CodeDraft) => void;
   onAddBlock: () => void;
   pageScriptsOnly: boolean;
@@ -32,7 +33,7 @@ const initialLibrary = () => {
   catch { return []; }
 };
 
-export default function CodeWorkspace({ nodes, selectedId, open, onClose, onApply, onAddBlock, pageScriptsOnly, onOpenPageSource, renderPreview = defaultPreview }: WorkspaceProps) {
+export default function CodeWorkspace({ nodes, selectedId, open, onClose, onDraftChange, onApply, onAddBlock, pageScriptsOnly, onOpenPageSource, renderPreview = defaultPreview }: WorkspaceProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const splitter = useRef<HTMLDivElement>(null);
@@ -52,6 +53,8 @@ export default function CodeWorkspace({ nodes, selectedId, open, onClose, onAppl
   const draft = { ...committed, ...drafts[target] };
   const dirty = Boolean(drafts[target]);
   const pendingTargets = Object.keys(drafts).filter(id => id !== target && nodes[id]);
+  const hasDraft = dirty || pendingTargets.length > 0;
+  useEffect(() => onDraftChange(hasDraft), [hasDraft, onDraftChange]);
   const locked = isNodeLockedInTree(nodes, target) || Boolean(nodes[target]?.locked);
   const snippet = draft.snippets.find(s => s.id === snippetId) ?? draft.snippets[0];
   const tab = target === 'root' ? 'js' : language;

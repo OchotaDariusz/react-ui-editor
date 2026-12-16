@@ -27,6 +27,7 @@ import { bindSourceNodes, changePageFramework, openStyledPage, updateStyledPage 
 import { generateFrameworkHtml, generateFrameworkJsx, frameworkCanvasCss, scopeCanvasCss } from './utils/frameworkDocument';
 import { canvasPageCss } from './utils/responsiveCanvas';
 import type { NodesUpdater } from './utils/editorHistory';
+import { NewProjectDialog } from './components/NewProjectDialog';
 import { ProjectLibraryModal } from './components/ProjectLibraryModal';
 import { ResponsivePreview } from './components/ResponsivePreview';
 import { SmartGuidesOverlay } from './components/SmartGuidesOverlay';
@@ -202,8 +203,10 @@ import {
 import type { WebpageImportResult } from './utils/webpageImporter';
 import {
   buildProjectFileName,
+  createBlankProject,
   createSavedProjectRecord,
   deleteSavedProject,
+  hasProjectChanges,
   isThemeVariableList,
   loadActiveProjectId,
   loadSavedProjectsFromStorage,
@@ -218,6 +221,7 @@ import {
   renameSavedProject,
   serializeProjectToFileContent,
   updateStoredProjects,
+  type NewProjectOptions,
 } from './utils/projectStorage';
 import {
   buildArbitrarySizeCssRules,
@@ -413,10 +417,12 @@ export default function App() {
   };
   const pageCss = useMemo(() => canvasPageCss(pageCssRules(nodes)), [nodes.root.props.pageCss]);
   const [codeWorkspaceOpen, setCodeWorkspaceOpen] = useState(false);
+  const [hasScriptDraft, setHasScriptDraft] = useState(false);
   const [codeWorkspaceLoaded, setCodeWorkspaceLoaded] = useState(false);
   const [pageScriptsOnly, setPageScriptsOnly] = useState(false);
   const resetSource = useCallback(() => {
     setCodeWorkspaceLoaded(false);
+    setHasScriptDraft(false);
     source.resetPage();
   }, [source.resetPage]);
   const openCodeWorkspace = useCallback((blockId?: string) => {
@@ -458,6 +464,7 @@ export default function App() {
     loadActiveProjectId
   );
   const [projectsModalOpen, setProjectsModalOpen] = useState<boolean>(false);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
   const [projectSavedFlash, flashProjectSaved, clearProjectSaved] = useTemporaryFlag(1800);
   const [tailwindVersion, setTailwindVersion] = useState<TailwindVersion>(() =>
@@ -529,6 +536,7 @@ export default function App() {
     visible: boolean;
     savedAt: number | null;
   }>({ visible: false, savedAt: null });
+  const autoSaveController = useRef<ReturnType<typeof createAutoSaveController> | null>(null);
   const autoSaveToastTimerRef = useRef<number | null>(null);
 
   const dismissAutoSaveToast = useCallback(() => {
@@ -573,6 +581,7 @@ export default function App() {
         }, AUTO_SAVE_TOAST_DURATION_MS);
       },
     });
+    autoSaveController.current = controller;
     controller.start();
 
     const handleBeforeUnload = () => {
@@ -591,6 +600,7 @@ export default function App() {
     return () => {
       controller.flush();
       controller.stop();
+      autoSaveController.current = null;
       if (autoSaveToastTimerRef.current !== null) {
         window.clearTimeout(autoSaveToastTimerRef.current);
         autoSaveToastTimerRef.current = null;
@@ -1823,18 +1833,32 @@ export default function App() {
     setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
+  const currentProject = useMemo(() => ({
+    nodes, themeVars, seoMeta: seoMetadata, sharedThemeCss, tailwindVersion, bootstrapVersion,
+    targetFramework, uiFramework, enableMd2: false, enableMd3: false,
+  }), [nodes, themeVars, seoMetadata, sharedThemeCss, tailwindVersion, bootstrapVersion, targetFramework, uiFramework]);
+
+  const openNewProject = useCallback(() => {
+    setProjectError(null);
+    setNewProjectOpen(true);
+  }, []);
+
+  const draftName = newProjectOpen && hasProjectChanges(currentProject, activeProject)
+    ? `Szkic — ${activeProject?.name || seoMetadata.title || 'Projekt bez nazwy'}`.slice(0, 80)
+    : null;
+
   const commitProjects = useCallback((update: (projects: SavedProjectRecord[]) => SavedProjectRecord[]) => {
     const projects = updateStoredProjects(update);
     if (!projects) {
       clearProjectSaved();
       setProjectError('Nie udało się zapisać zmian. Sprawdź dostęp do pamięci przeglądarki i ilość wolnego miejsca.');
-      setProjectsModalOpen(true);
+      if (!newProjectOpen) setProjectsModalOpen(true);
       return false;
     }
     setProjectError(null);
     setSavedProjects(projects);
     return true;
-  }, [clearProjectSaved]);
+  }, [clearProjectSaved, newProjectOpen]);
 
   const handleSaveProject = useCallback(
     ({
@@ -1847,37 +1871,14 @@ export default function App() {
       asNew: boolean;
     }) => {
       const saved = createSavedProjectRecord({
-        name,
-        description,
-        nodes,
-        themeVars,
-        seoMeta: seoMetadata,
-        sharedThemeCss,
-        tailwindVersion,
-        bootstrapVersion,
-        enableMd2: false,
-        enableMd3: false,
-        targetFramework,
-        uiFramework,
+        ...currentProject, name, description,
       }, asNew ? undefined : activeProject ?? undefined);
       if (!commitProjects(projects => mergeSavedProject(projects, saved))) return null;
       setActiveProjectId(saved.id);
       flashProjectSaved();
       return saved;
     },
-    [
-      activeProject,
-      commitProjects,
-      nodes,
-      themeVars,
-      seoMetadata,
-      sharedThemeCss,
-      tailwindVersion,
-      bootstrapVersion,
-      targetFramework,
-      uiFramework,
-      flashProjectSaved,
-    ]
+    [activeProject, commitProjects, currentProject, flashProjectSaved]
   );
 
   const handleQuickSaveProject = useCallback(() => {
@@ -1904,6 +1905,7 @@ export default function App() {
       bootstrapVersion: project.bootstrapVersion === '4.6.2' ? '4.6.2' : '5.2.3',
       themeVars: project.themeVars,
     });
+    autoSaveController.current?.flush(present);
     setHistory({ past: [], present, future: [] });
     setStyleClipboard(null);
     setActiveProjectId(project.id);
@@ -1913,6 +1915,28 @@ export default function App() {
     setResponsivePreview(false);
     setPreviewMode(false);
   }, [handleChangeTargetFramework, resetSource, setHistory]);
+
+  const handleCreateProject = (options: NewProjectOptions, saveDraft: boolean) => {
+    const draft = saveDraft && draftName
+      ? createSavedProjectRecord({ ...currentProject, name: draftName })
+      : null;
+    const project = createBlankProject(options);
+    // Write both records together before changing the canvas or its history.
+    if (!commitProjects(projects => mergeSavedProject(
+      draft ? mergeSavedProject(projects, draft) : projects, project
+    ))) return;
+
+    handleOpenProject(project);
+    source.setOpen(false);
+    workspace.close();
+    setLayerSearchQuery('');
+    setHighlightedNodeId(null);
+    clearConfirmReset();
+    setLeftTab('components');
+    setNewProjectOpen(false);
+    setProjectsModalOpen(false);
+    flashProjectSaved();
+  };
 
   const handleRenameProject = useCallback((projectId: string, nextName: string) => {
     return commitProjects(projects => renameSavedProject(projects, projectId, nextName));
@@ -1967,6 +1991,7 @@ export default function App() {
 
   useEffect(() => {
     return subscribeToElectronMenuActions((action) => {
+      if (newProjectOpen) return;
       if (site) {
         if (action === 'undo') site.undo();
         if (action === 'redo') site.redo();
@@ -1974,6 +1999,9 @@ export default function App() {
         return;
       }
       switch (action) {
+        case 'new-project':
+          openNewProject();
+          break;
         case 'open-projects':
           setProjectsModalOpen(true);
           break;
@@ -2022,6 +2050,8 @@ export default function App() {
     });
   }, [
     site,
+    newProjectOpen,
+    openNewProject,
     handleQuickSaveProject,
     handleImportProjectFile,
     handleExportFormat,
@@ -2110,6 +2140,9 @@ export default function App() {
         case 'cmd:export-svg':
           handleExportFormat('svg');
           break;
+        case 'cmd:new-project':
+          openNewProject();
+          break;
         case 'cmd:open-projects':
           setProjectsModalOpen(true);
           break;
@@ -2120,6 +2153,7 @@ export default function App() {
     },
     [
       handleSelectLayerSearchResult,
+      openNewProject,
       handleAddNode,
       handleAddCardPreset,
       handleCopySelectedStyle,
@@ -2146,6 +2180,7 @@ export default function App() {
             nodes={nodes}
             selectedId={selectedId}
             open={codeWorkspaceOpen}
+            onDraftChange={setHasScriptDraft}
             pageScriptsOnly={pageScriptsOnly}
             onOpenPageSource={openSource}
             onClose={() => setCodeWorkspaceOpen(false)}
@@ -2306,6 +2341,7 @@ export default function App() {
             onToggleThemeMode={handleToggleThemeMode}
             activeProjectName={activeProject?.name ?? null}
             projectSavedFlash={projectSavedFlash}
+            onNewProject={openNewProject}
             onOpenProjectsModal={() => setProjectsModalOpen(true)}
             onQuickSaveProject={handleQuickSaveProject}
             targetFramework={targetFramework}
@@ -2583,8 +2619,22 @@ export default function App() {
               }}
             />
           )}
+          {newProjectOpen && (
+            <NewProjectDialog
+              defaults={{ uiFramework, targetFramework, tailwindVersion, bootstrapVersion }}
+              error={projectError}
+              draftName={draftName}
+              hasCodeDraft={source.hasDraft || hasScriptDraft}
+              onCreate={handleCreateProject}
+              onClose={() => {
+                setNewProjectOpen(false);
+                setProjectError(null);
+              }}
+            />
+          )}
           {projectsModalOpen && (
             <ProjectLibraryModal
+              onNewProject={openNewProject}
               onClose={() => {
                 setProjectsModalOpen(false);
                 setProjectError(null);

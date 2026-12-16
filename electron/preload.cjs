@@ -3,6 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const ALLOWED_MENU_ACTIONS = new Set([
+  'new-project',
   'open-projects',
   'open-project-file',
   'save-project',

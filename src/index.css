@@ -388,9 +388,9 @@ html.dark .studio-toolbar {
   font-size: 9px;
   font-weight: 750;
 }
-[data-testid="ui-framework-option-bootstrap"] .studio-system-mark { background: #7038cb; }
-[data-testid="ui-framework-option-material"] .studio-system-mark { background: #1976d2; }
-[data-testid="ui-framework-option-shadcn"] .studio-system-mark { background: #18181b; }
+.studio-system-mark[data-framework="bootstrap"] { background: #7038cb; }
+.studio-system-mark[data-framework="material"] { background: #1976d2; }
+.studio-system-mark[data-framework="shadcn"] { background: #18181b; }
 .studio-settings-hint { padding: 5px 9px 6px; font-size: 10px; line-height: 1.5; color: var(--studio-muted); }
 .studio-search-popover { width: 360px; }
 .studio-search-field { display: flex; align-items: center; gap: 8px; border: 1px solid var(--studio-border); border-radius: 7px; padding: 5px 8px; color: var(--studio-muted); }

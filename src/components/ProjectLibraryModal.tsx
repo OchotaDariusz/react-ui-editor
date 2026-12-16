@@ -4,6 +4,7 @@ import {
   Clock,
   Download,
   Edit3,
+  FilePlus2,
   FolderOpen,
   Layers,
   Plus,
@@ -14,10 +15,12 @@ import {
   X,
 } from 'lucide-react';
 import type { SavedProjectRecord } from '../types/editor';
-import { sanitizeProjectName } from '../utils/projectStorage';
+import { projectFramework, sanitizeProjectName } from '../utils/projectStorage';
+import { formatActiveFrameworkBadge } from '../utils/uiFrameworkEngine';
 
 interface ProjectLibraryModalProps {
   onClose: () => void;
+  onNewProject: () => void;
   projects: SavedProjectRecord[];
   activeProject: SavedProjectRecord | null;
   errorMessage: string | null;
@@ -37,6 +40,7 @@ interface ProjectLibraryModalProps {
 
 export function ProjectLibraryModal({
   onClose,
+  onNewProject,
   projects,
   activeProject,
   errorMessage,
@@ -163,19 +167,27 @@ export function ProjectLibraryModal({
       >
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shrink-0">
+            <div className="hidden sm:flex w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 items-center justify-center text-blue-600 shrink-0">
               <FolderOpen className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-slate-900 truncate">
-                Projekty — Zapisz i Otwórz
+                <span className="sm:hidden">Projekty</span><span className="hidden sm:inline">Biblioteka projektów</span>
               </h2>
-              <p className="text-[11px] text-slate-500 truncate">
-                Zapisuj stworzone projekty w bibliotece przeglądarki lub eksportuj do pliku .json
+              <p className="hidden sm:block text-[11px] text-slate-500 truncate">
+                Projekty są zapisywane lokalnie w przeglądarce.
               </p>
             </div>
           </div>
 
+          <button
+            type="button"
+            data-testid="library-new-project-btn"
+            onClick={onNewProject}
+            className="ml-auto shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg"
+          >
+            <FilePlus2 size={15} /> Nowy projekt
+          </button>
           <button
             type="button"
             aria-label="Zamknij okno projektów"
@@ -254,7 +266,7 @@ export function ProjectLibraryModal({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Zapisz jako nowy
+                      Zapisz kopię
                     </button>
                   </>
                 ) : (
@@ -422,10 +434,7 @@ export function ProjectLibraryModal({
                             {formatUpdatedTime(project.updatedAt)}
                           </span>
                           <span className="font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                            TW {project.tailwindVersion}
-                          </span>
-                          <span className="font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                            BS {project.bootstrapVersion}
+                            {formatActiveFrameworkBadge(projectFramework(project), project)}
                           </span>
                         </div>
                       </div>

@@ -268,6 +268,13 @@ export const STATIC_COMMAND_ITEMS: readonly CommandPaletteItem[] = [
     keywords: ['export', 'svg', 'vector', 'wektor'],
   },
   {
+    id: 'cmd:new-project',
+    title: 'Nowy projekt',
+    subtitle: 'Wybierz framework UI i zacznij od pustego płótna',
+    category: 'project',
+    keywords: ['new', 'create', 'project', 'projekt', 'utwórz', 'framework'],
+  },
+  {
     id: 'cmd:open-projects',
     title: 'Otwórz Bibliotekę Projektów',
     subtitle: 'Zarządzaj zapisanymi wersjami projektów lub wczytaj plik JSON',

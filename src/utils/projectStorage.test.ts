@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_SEO_METADATA, DEFAULT_THEME_VARS, INITIAL_NODES } from '../constants/editorDefaults';
+import { openStyledPage } from './projectStyle';
+import { DEFAULT_SHARED_THEME_CSS } from './cssEditor';
+import { frameworkSource, UI_FRAMEWORK_PROFILES } from './uiFrameworkEngine';
 import { createAutoSaveController } from './autoSave';
 import { parseNodesJson } from './editorLogic';
 import {
+  createBlankProject,
   createSavedProjectRecord,
+  hasProjectChanges,
   isValidSavedProjectRecord,
   mergeSavedProject,
   parseImportedProjectJson,
@@ -24,6 +29,53 @@ const page: ProjectCaptureInput = {
   enableMd2: false,
   enableMd3: false,
 };
+
+test('a blank project starts with just a styled root and independent theme defaults', () => {
+  for (const profile of Object.values(UI_FRAMEWORK_PROFILES)) {
+    const options = {
+      name: '  My   page  ', uiFramework: profile.id, targetFramework: 'html5',
+      tailwindVersion: 'v3', bootstrapVersion: '4.6.2',
+    } as const;
+    const project = createBlankProject(options);
+    assert.ok(isValidSavedProjectRecord(project));
+    assert.equal(project.name, 'My page');
+    assert.equal(project.nodeCount, 1);
+    assert.deepEqual(project.nodes.root.children, []);
+    assert.equal(project.nodes.root.sourceLibrary, frameworkSource(profile.id, '4.6.2'));
+    assert.equal(project.sharedThemeCss, '');
+    assert.deepEqual(project.seoMeta, DEFAULT_SEO_METADATA);
+    assert.deepEqual(project.nodes.root.projectStyle, {
+      uiFramework: profile.id, bootstrapVersion: '4.6.2', themeVars: profile.defaultThemeVars,
+    });
+    assert.deepEqual(project.themeVars, profile.defaultThemeVars);
+    assert.equal(project.targetFramework, 'html5');
+    assert.equal(project.tailwindVersion, 'v3');
+    const next = createBlankProject(options);
+    assert.notEqual(project.id, next.id);
+    assert.notEqual(project.nodes.root.props, next.nodes.root.props);
+    assert.notEqual(project.themeVars[0], profile.defaultThemeVars[0]);
+    assert.notEqual(project.nodes.root.projectStyle?.themeVars[0], next.nodes.root.projectStyle?.themeVars[0]);
+  }
+  assert.deepEqual(INITIAL_NODES.root.children, ['hero-1']);
+});
+
+test('offer a draft for unsaved canvas content and settings, including restored autosaves', () => {
+  const initial = {
+    ...page, sharedThemeCss: DEFAULT_SHARED_THEME_CSS, targetFramework: 'react' as const,
+    nodes: openStyledPage(INITIAL_NODES, {
+      uiFramework: 'tailwind', bootstrapVersion: page.bootstrapVersion, themeVars: DEFAULT_THEME_VARS,
+    }),
+  };
+  assert.equal(hasProjectChanges(initial, null), false);
+  assert.equal(hasProjectChanges({ ...initial, sharedThemeCss: '.custom {}' }, null), true);
+  const saved = createSavedProjectRecord(initial);
+  assert.equal(hasProjectChanges(JSON.parse(JSON.stringify(saved)), saved), false);
+  assert.equal(hasProjectChanges({ ...saved, targetFramework: 'html5' }, saved), true);
+  assert.equal(hasProjectChanges({ ...saved, seoMeta: { ...saved.seoMeta, title: 'Edited' } }, saved), true);
+  const edited = structuredClone(saved);
+  edited.nodes.root.props.pageCss = 'main { color: red }';
+  assert.equal(hasProjectChanges(edited, saved), true);
+});
 
 test('omitting a description keeps it, while explicitly clearing it removes it', () => {
   const saved = createSavedProjectRecord({ ...page, description: 'Original' });
@@ -114,6 +166,9 @@ test('an idle canvas leaves a newer autosave intact until the user edits again',
   raw = JSON.stringify(newer);
   assert.equal(controller.flush(), false);
   assert.equal(raw, JSON.stringify(newer));
+  // An explicit switch to the original project should immediately persist it.
+  assert.equal(controller.flush(nodes), true);
+  assert.equal(raw, JSON.stringify(nodes));
   nodes = { ...nodes, root: { ...nodes.root, name: 'Local edit' } };
   assert.equal(controller.flush(), true);
   assert.equal(raw, JSON.stringify(nodes));

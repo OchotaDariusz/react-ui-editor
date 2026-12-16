@@ -83,6 +83,7 @@ export function usePageSource(
   return {
     open,
     setOpen,
+    hasDraft: Boolean(state.html || state.css),
     flush,
     resetPage: useCallback(() => {
       setState({});

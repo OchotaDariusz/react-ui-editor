@@ -28,7 +28,7 @@ export interface AutoSaveControllerOptions {
 export interface AutoSaveController {
   start: () => void;
   stop: () => void;
-  flush: () => boolean;
+  flush: (openedProject?: NodesMap) => boolean;
 }
 
 export function shouldNotifyAutoSave(
@@ -81,8 +81,12 @@ export function createAutoSaveController({
   let timerId: number | null = null;
   let lastSerialized: string | null = initialSerialized;
 
-  const flush = (): boolean => {
-    const serialized = persistTreeState(storage, storageKey, getNodes(), lastSerialized);
+  const flush = (openedProject?: NodesMap): boolean => {
+    // An explicit switch must replace the snapshot even if this tab last
+    // saved an identical tree. Timer and unload writes still protect idle tabs.
+    const serialized = persistTreeState(
+      storage, storageKey, openedProject ?? getNodes(), openedProject ? null : lastSerialized
+    );
     if (serialized !== null) {
       const changed = shouldNotifyAutoSave(serialized, lastSerialized);
       lastSerialized = serialized;

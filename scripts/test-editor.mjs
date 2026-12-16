@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { testNewProject } from './test-new-project.mjs';
 import { testWorkspace } from './test-workspace.mjs';
 import { testSiteArchive } from './test-site-archive.mjs';
 import { preview } from 'vite';
@@ -88,6 +89,7 @@ try {
   assert.equal(await canvas.innerText(), original);
   await testWorkspace(page);
   await testSiteArchive(page);
+  await testNewProject(browser, server.resolvedUrls.local[0]);
   assert.deepEqual(errors, []);
   console.log('Dark preview contrast, HTML import, editing and undo passed');
 } finally {

@@ -12,7 +12,10 @@ import type {
 import type { StorageLike } from './autoSave';
 import { validateNodesMap } from './editorLogic';
 import { getLocalStorage, readStoredString, writeStoredString } from './storage';
-import { isUiGraphicFramework } from './uiFrameworkEngine';
+import { isUiGraphicFramework, UI_FRAMEWORK_PROFILES } from './uiFrameworkEngine';
+import { DEFAULT_SEO_METADATA, DEFAULT_THEME_VARS, INITIAL_NODES } from '../constants/editorDefaults';
+import { DEFAULT_SHARED_THEME_CSS } from './cssEditor';
+import { openStyledPage } from './projectStyle';
 
 export const SAVED_PROJECTS_STORAGE_KEY = 'react_ui_editor_saved_projects_v1';
 export const ACTIVE_PROJECT_ID_STORAGE_KEY =
@@ -78,6 +81,48 @@ export function isThemeVariableList(value: unknown): value is ThemeVariable[] {
 export function sanitizeProjectName(rawName: string): string {
   const trimmed = rawName.trim().replace(/\s+/g, ' ');
   return trimmed.slice(0, 80) || 'Projekt bez nazwy';
+}
+
+export interface NewProjectOptions {
+  name: string;
+  uiFramework: UiGraphicFramework;
+  targetFramework: TargetFramework;
+  tailwindVersion: TailwindVersion;
+  bootstrapVersion: BootstrapVersion;
+}
+
+export function createBlankProject(options: NewProjectOptions): SavedProjectRecord {
+  const { uiFramework, bootstrapVersion } = options;
+  const themeVars = UI_FRAMEWORK_PROFILES[uiFramework].defaultThemeVars;
+  const nodes = openStyledPage(
+    { root: { ...INITIAL_NODES.root, children: [] } },
+    { uiFramework, bootstrapVersion, themeVars }
+  );
+  return createSavedProjectRecord({
+    ...options,
+    nodes,
+    themeVars,
+    seoMeta: DEFAULT_SEO_METADATA,
+    sharedThemeCss: '',
+    enableMd2: false,
+    enableMd3: false,
+  });
+}
+
+// Compare only when starting a project, not on every keystroke. A restored
+// autosave can have unsaved changes even when the undo stack is empty.
+export function hasProjectChanges(
+  current: Omit<ProjectCaptureInput, 'name'>,
+  saved: SavedProjectRecord | null
+): boolean {
+  const baseline = saved?.nodes ?? openStyledPage(INITIAL_NODES, {
+    uiFramework: 'tailwind', bootstrapVersion: '5.2.3', themeVars: DEFAULT_THEME_VARS,
+  });
+  return current.sharedThemeCss !== (saved?.sharedThemeCss ?? DEFAULT_SHARED_THEME_CSS)
+    || current.targetFramework !== (saved?.targetFramework ?? 'react')
+    || current.tailwindVersion !== (saved?.tailwindVersion ?? 'v4')
+    || JSON.stringify(current.seoMeta) !== JSON.stringify(saved?.seoMeta ?? DEFAULT_SEO_METADATA)
+    || JSON.stringify(current.nodes) !== JSON.stringify(baseline);
 }
 
 export function createSavedProjectRecord(
