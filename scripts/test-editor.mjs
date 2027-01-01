@@ -8,7 +8,7 @@ import { testSiteArchive } from './test-site-archive.mjs';
 import { preview } from 'vite';
 
 const browser = await chromium.launch({
-  executablePath: existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined,
+  executablePath: process.env.CHROMIUM_PATH || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
 });
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
 try {

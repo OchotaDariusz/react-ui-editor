@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { standaloneHtml } from './utils/standalone';
 import { applyCode, hasCode } from './utils/codeWorkspace';
 import { usePageSource } from './hooks/usePageSource';
 import { pageCssRules } from './utils/pageRendering';
@@ -1777,11 +1778,11 @@ export default function App() {
   const handleExportFormat = useCallback(
     (format: ExportFormat) => {
       if (format === 'html') {
-        downloadTextFile(
-          generatedHtml,
+        void standaloneHtml(generatedHtml).then(html => downloadTextFile(
+          html,
           buildExportFileName(seoMetadata.title, 'html'),
           'text/html;charset=utf-8'
-        );
+        )).catch(() => window.alert('Nie udało się dołączyć zasobów strony.'));
         return;
       }
       if (format === 'react') {

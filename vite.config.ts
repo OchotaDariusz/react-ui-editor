@@ -1,3 +1,4 @@
+import { exportAssets } from './scripts/export-assets.ts';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
@@ -10,6 +11,7 @@ export default defineConfig(() => {
     base: isElectronBuild ? './' : '/',
     plugins: [
       react(),
+      exportAssets(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
