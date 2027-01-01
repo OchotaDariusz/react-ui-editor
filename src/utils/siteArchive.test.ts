@@ -66,3 +66,19 @@ test('preview respects local base paths, inline styles and responsive image cand
   assert.deepEqual(preview.warnings, []);
   assert.equal(preview.html.match(/data:image\/png;base64/g)?.length, 3);
 });
+
+test('single page embeds workspace resources and module imports without the preview runtime', async () => {
+  const { embedWorkspacePage } = await import('./sitePreview');
+  const site = await readSiteArchive(archive({
+    'index.html': '<link rel="stylesheet" href="css/page.css"><img src="pic.svg"><script type="module" src="main.js"></script>',
+    'css/page.css': 'body{background:url(../pic.svg)}',
+    'pic.svg': '<svg/>',
+    'main.js': 'import "./dep.js"',
+    'dep.js': 'window.ready = true',
+  }));
+  const html = embedWorkspacePage(site, 'index.html');
+  assert.match(html, /data:text\/css;base64/);
+  assert.match(html, /data:image\/svg\+xml;base64/);
+  assert.match(html, /"zip:dep.js":"data:text\/javascript;base64/);
+  assert.doesNotMatch(html, /data-zip-layer|data-session|Content-Security-Policy/);
+});

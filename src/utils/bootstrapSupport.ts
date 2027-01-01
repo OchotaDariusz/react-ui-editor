@@ -58,11 +58,11 @@ export const BOOTSTRAP_ASSETS: Record<BootstrapVersion, BootstrapAssetBundle> = 
     cssUrl:
       'https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css',
     scriptUrls: [
-      'https://cdn.jsdelivr.net/npm/jquery@3.5.1/dist/jquery.slim.min.js',
+      'https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.slim.min.js',
       'https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js',
     ],
     dependencyNote:
-      'Ładuje Bootstrap 4.6.2 CSS + jQuery 3.5.1 slim + Bootstrap Bundle JS (Popper v1).',
+      'Ładuje Bootstrap 4.6.2 CSS + jQuery 3.7.1 slim + Bootstrap Bundle JS (Popper v1).',
     docsBaseUrl:
       'https://github.com/twbs/bootstrap/tree/v4.6.2/site/content/docs/4.6',
   },

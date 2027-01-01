@@ -11,8 +11,7 @@ export interface SiteSelection {
   text?: string;
 }
 
-// Only the preview gets data URLs. The source and exported files always use
-// their original relative URLs, even when an asset is replaced.
+// Preview and single-page downloads embed local resources. ZIPs retain the source files.
 function buildResources(site: SiteArchive, warnings: Set<string>) {
   const cached = new Map<string, string>();
   const pending = new Set<string>();
@@ -89,7 +88,51 @@ function buildResources(site: SiteArchive, warnings: Set<string>) {
     return JSON.stringify({ imports }).replaceAll('<', '\\u003c');
   }
 
-  return { resource, css, js, importMap };
+  return { resource, css, js, importMap, hasModules: () => modules.size > 0 };
+}
+
+function embedResources(element: Html.Element, base: string, urls: ReturnType<typeof buildResources>, run: boolean) {
+  const { tagName: tag, childNodes } = element;
+  const style = element.attrs.find(item => item.name === 'style');
+  if (style) style.value = urls.css(base, 'a{' + style.value + '}').slice(2, -1);
+  for (const child of childNodes) {
+    if (!('value' in child)) continue;
+    if (tag === 'style') child.value = urls.css(base, child.value);
+    if (run && tag === 'script' && element.attrs.some(item => item.name === 'type' && item.value === 'module')) child.value = urls.js(base, child.value);
+  }
+  for (const item of element.attrs) {
+    if (item.name === 'srcset' || item.name === 'imagesrcset') {
+      item.value = stringifySrcset(parseSrcset(item.value).map(entry => ({
+        ...entry, url: urls.resource(base, entry.url),
+      })));
+    } else if ((item.name === 'src' && (tag !== 'script' || run)) || item.name === 'poster' ||
+      (item.name === 'href' && ['link', 'image', 'use'].includes(tag))) {
+      item.value = urls.resource(base, item.value);
+    }
+  }
+}
+
+// Reuse the preview resolver without adding its sandbox, editor markers or runtime.
+export function embedWorkspacePage(site: SiteArchive, page: string) {
+  const source = readSource(site.files.get(page)!);
+  if (site.files.size === 1) return source;
+  const doc = parse(source);
+  const urls = buildResources(site, new Set());
+  let head: Html.Element | undefined;
+  let base: string | undefined;
+  elements(doc, element => {
+    if (element.tagName === 'head') head = element;
+    if (element.tagName === 'base' && base === undefined) {
+      const href = element.attrs.find(item => item.name === 'href');
+      if (href) base = sitePath(site, page, href.value) ?? '';
+    }
+    if (base !== '') embedResources(element, base ?? page, urls, true);
+  });
+  if (head && urls.hasModules()) {
+    const map = urls.importMap();
+    head.childNodes.unshift(...parseFragment('<script type="importmap">' + map + '</script>').childNodes);
+  }
+  return serialize(doc);
 }
 
 export function sitePreview(site: SiteArchive, page: string, mode: 'edit' | 'run' | 'canvas') {
@@ -136,23 +179,7 @@ export function sitePreview(site: SiteArchive, page: string, mode: 'edit' | 'run
       }
       element.attrs.push({ name: 'data-zip-layer', value: String(selections.push(selection) - 1) });
     }
-    const style = attr('style');
-    if (style) style.value = urls.css(base, 'a{' + style.value + '}').slice(2, -1);
-    for (const child of childNodes) {
-      if (!('value' in child)) continue;
-      if (tag === 'style') child.value = urls.css(base, child.value);
-      if (run && tag === 'script' && attr('type')?.value === 'module') child.value = urls.js(base, child.value);
-    }
-    for (const item of element.attrs) {
-      if (item.name === 'srcset' || item.name === 'imagesrcset') {
-        item.value = stringifySrcset(parseSrcset(item.value).map(entry => ({
-          ...entry, url: urls.resource(base, entry.url),
-        })));
-      } else if ((item.name === 'src' && (tag !== 'script' || run)) || item.name === 'poster' ||
-        (item.name === 'href' && ['link', 'image', 'use'].includes(tag))) {
-        item.value = urls.resource(base, item.value);
-      }
-    }
+    embedResources(element, base, urls, run);
   });
   if (!head) throw new Error('Nie można wyświetlić strony bez sekcji head.');
 

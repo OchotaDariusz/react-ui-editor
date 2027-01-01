@@ -36,7 +36,7 @@ for (const uiFramework of frameworks) {
 }
 
 const browser = await chromium.launch({
-  executablePath: existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined,
+  executablePath: process.env.CHROMIUM_PATH || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
 });
 try {
   const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });

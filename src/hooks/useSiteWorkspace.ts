@@ -1,3 +1,5 @@
+import { embedWorkspacePage } from '../utils/sitePreview';
+import { standaloneFiles, standaloneHtml } from '../utils/standalone';
 import { useEffect, useMemo, useState } from 'react';
 import { type SiteArchive, type SiteFile, packSite, readSource } from '../utils/siteArchive';
 import { changeFiles, type FileAction } from '../utils/siteFiles';
@@ -50,11 +52,11 @@ export function useSiteWorkspace(html: string, canvas: ReturnType<typeof useSite
     return true;
   }
 
-  function download(current = site) {
+  async function download(current = site) {
     try {
-      const file = new Blob([packSite(current.files)], { type: 'application/zip' });
+      const file = new Blob([packSite(await standaloneFiles(current))], { type: 'application/zip' });
       saveBlob(file, current.name.replace(/\.zip$/i, '') + '-edited.zip');
-      setDraft(prev => ({ ...(prev ?? state), saved: current }));
+      setDraft(prev => prev?.site === current ? { ...prev, saved: current } : prev);
       setError('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Nie udało się utworzyć ZIP.');
@@ -145,10 +147,17 @@ export function useSiteWorkspace(html: string, canvas: ReturnType<typeof useSite
       setVisible(false);
       setError('');
     },
-    downloadFile(path: string) {
+    async downloadFile(path: string) {
       const current = canvas.active ? canvas.active.document.archive(canvas.active.nodes) : site;
       const file = current.files.get(path);
-      if (file !== undefined) saveBlob(new Blob([typeof file === 'string' ? file : new Uint8Array(file)]), path.split('/').pop()!);
+      if (file !== undefined && current.pages.includes(path)) {
+        try {
+          const html = await standaloneHtml(embedWorkspacePage(current, path));
+          saveBlob(new Blob([html], { type: 'text/html' }), path.split('/').pop()!);
+        } catch {
+          setError('Nie udało się dołączyć zasobów strony.');
+        }
+      } else if (file !== undefined) saveBlob(new Blob([typeof file === 'string' ? file : new Uint8Array(file)]), path.split('/').pop()!);
     },
   };
 }
